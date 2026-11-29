@@ -543,4 +543,69 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('salir de «Pagar la seña» libera el turno y reinicia la reserva', (
+    tester,
+  ) async {
+    // Slice-21 (D-21.20): volver atrás (AppBar, sistema o navegador) desmonta
+    // la pantalla; el intento impago se cancela y al volver se empieza de cero
+    // en vez de caer otra vez en el mismo checkout.
+    final repositorio = RepositorioReservasFalso();
+    final destino = appConRouter(tester, repositorio);
+    await tester.pumpWidget(destino.pantalla);
+    await tester.pumpAndSettle();
+    await elegirTodo(tester);
+
+    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
+    await tester.ensureVisible(confirmar);
+    await tester.tap(confirmar);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('estado_esperando_pago')),
+      findsOneWidget,
+    );
+
+    // Salir de la pantalla dispara `dispose` → abandono del intento.
+    destino.router.go('/mis-turnos');
+    await tester.pumpAndSettle();
+
+    expect(repositorio.cancelaciones, <String>['turno-1']);
+
+    destino.router.go('/reserva');
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('estado_esperando_pago')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('boton_confirmar_reserva')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('salir no cancela el turno si el pago ya se aprobó', (
+    tester,
+  ) async {
+    // RB-1: la verificación contra Mercado Pago manda; un cobro aprobado no se
+    // pierde porque el cliente haya vuelto atrás.
+    final repositorio = RepositorioReservasFalso(
+      estadoTurno: reservaDeEjemplo(estado: EstadoReserva.confirmada),
+    );
+    final destino = appConRouter(tester, repositorio);
+    await tester.pumpWidget(destino.pantalla);
+    await tester.pumpAndSettle();
+    await elegirTodo(tester);
+
+    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
+    await tester.ensureVisible(confirmar);
+    await tester.tap(confirmar);
+    await tester.pumpAndSettle();
+
+    destino.router.go('/mis-turnos');
+    await tester.pumpAndSettle();
+
+    expect(repositorio.verificaciones, <String>['turno-1']);
+    expect(repositorio.cancelaciones, isEmpty);
+  });
 }

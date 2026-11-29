@@ -168,9 +168,19 @@ class ReservaNotifier extends FamilyNotifier<EstadoReservaFlujo, String> {
     CodigoError.slotYaOcupado,
   };
 
+  /// El provider se descartó (contenedor cerrado): un `state=` tardío lanzaría.
+  bool _descartado = false;
+
+  /// Cambia al abandonar o reintentar. Una verificación en vuelo cuyo número ya
+  /// no coincide no escribe su resultado sobre el flujo nuevo.
+  int _generacion = 0;
+
   @override
   EstadoReservaFlujo build(String lavaderoId) {
-    ref.onDispose(detenerPolling);
+    ref.onDispose(() {
+      _descartado = true;
+      detenerPolling();
+    });
     return const EstadoReservaFlujo();
   }
 
@@ -251,6 +261,8 @@ class ReservaNotifier extends FamilyNotifier<EstadoReservaFlujo, String> {
       return;
     }
 
+    final generacion = _generacion;
+
     state = EstadoReservaFlujo(
       fase: state.fase,
       reserva: reserva,
@@ -262,9 +274,17 @@ class ReservaNotifier extends FamilyNotifier<EstadoReservaFlujo, String> {
           .read(repositorioReservasProvider)
           .verificarPago(reserva.id);
 
+      if (generacion != _generacion) {
+        return;
+      }
+
       state = EstadoReservaFlujo(fase: _faseDe(actual.estado), reserva: actual);
       _sincronizarPolling();
     } on ApiException catch (error) {
+      if (generacion != _generacion) {
+        return;
+      }
+
       state = EstadoReservaFlujo(
         fase: state.fase,
         reserva: reserva,
@@ -273,6 +293,10 @@ class ReservaNotifier extends FamilyNotifier<EstadoReservaFlujo, String> {
       );
       _sincronizarPolling();
     } catch (_) {
+      if (generacion != _generacion) {
+        return;
+      }
+
       // Un fallo inesperado no puede dejar la pantalla bloqueada en
       // «verificando»: se vuelve a la espera y el sondeo reintenta.
       state = EstadoReservaFlujo(
@@ -338,8 +362,61 @@ class ReservaNotifier extends FamilyNotifier<EstadoReservaFlujo, String> {
 
   /// Vuelve a la selección para intentar otra reserva.
   void reintentar() {
+    _generacion++;
     detenerPolling();
     state = const EstadoReservaFlujo();
+  }
+
+  /// Abandona el intento de pago al salir de la pantalla (slice-21, D-21.20).
+  ///
+  /// Limpia el estado local —al volver a «Reservar turno» se empieza de cero—
+  /// y libera el turno impago para que el puesto deje de estar tomado sin
+  /// esperar al TTL.
+  ///
+  /// Antes de cancelar se verifica el pago contra Mercado Pago: si el cobro ya
+  /// se aprobó (aunque el webhook todavía no haya llegado) el turno **no** se
+  /// cancela, porque la seña ya está cobrada (RB-1).
+  Future<void> abandonar() async {
+    final reserva = state.reserva;
+    _generacion++;
+    detenerPolling();
+    _limpiarEstado();
+
+    if (reserva == null || reserva.estado != EstadoReserva.pendientePago) {
+      return;
+    }
+
+    final repositorio = ref.read(repositorioReservasProvider);
+
+    try {
+      final actual = await repositorio.verificarPago(reserva.id);
+      if (actual.estado != EstadoReserva.pendientePago) {
+        // Ya estaba confirmado (o resuelto por otra vía): no se toca.
+        return;
+      }
+
+      await repositorio.cancelarTurno(reserva.id);
+    } catch (_) {
+      // Best-effort: el TTL del backend expira el turno impago igual.
+    }
+  }
+
+  /// Limpia el estado en un microtask, no en el frame en curso.
+  ///
+  /// `abandonar` se llama desde `dispose` de la pantalla: asignar `state` ahí
+  /// notifica a un elemento que se está desmontando y Flutter lanza
+  /// «markNeedsBuild called on a defunct element». El microtask corre después
+  /// del desmontaje y deja el flujo listo para la próxima reserva.
+  void _limpiarEstado() {
+    if (_descartado) {
+      return;
+    }
+
+    Future<void>.microtask(() {
+      if (!_descartado) {
+        state = const EstadoReservaFlujo();
+      }
+    });
   }
 
   /// Detiene el sondeo al salir de la pantalla o destruir el flujo.

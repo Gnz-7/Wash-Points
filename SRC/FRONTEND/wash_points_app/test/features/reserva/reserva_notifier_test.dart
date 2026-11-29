@@ -356,4 +356,64 @@ void main() {
     expect(estado.mensaje, isNotNull);
     expect(estado.codigo, CodigoError.sinConexion);
   });
+
+  test('abandonar limpia el estado y libera el turno impago', () async {
+    // Slice-21 (D-21.20): volver atrás desde «Pagar la seña» no debe dejar el
+    // puesto tomado ni forzar al cliente a volver al mismo checkout.
+    final repositorio = RepositorioReservasFalso();
+    final c = contenedor(repositorio, AbridorCheckoutFalso());
+
+    await confirmar(c);
+    expect(c.read(reservaProvider('lav-1')).fase, FaseReserva.esperandoPago);
+
+    await c.read(reservaProvider('lav-1').notifier).abandonar();
+
+    final estado = c.read(reservaProvider('lav-1'));
+    expect(estado.fase, FaseReserva.seleccionando);
+    expect(estado.reserva, isNull);
+    expect(repositorio.cancelaciones, <String>['turno-1']);
+  });
+
+  test('abandonar no cancela un turno que ya se pagó', () async {
+    // RB-1: la verificación contra Mercado Pago manda. Si el cobro ya está
+    // aprobado, el turno se conserva aunque el cliente haya vuelto atrás.
+    final repositorio = RepositorioReservasFalso(
+      estadoTurno: reservaDeEjemplo(estado: EstadoReserva.confirmada),
+    );
+    final c = contenedor(repositorio, AbridorCheckoutFalso());
+
+    await confirmar(c);
+    await c.read(reservaProvider('lav-1').notifier).abandonar();
+
+    expect(repositorio.verificaciones, <String>['turno-1']);
+    expect(repositorio.cancelaciones, isEmpty);
+    expect(c.read(reservaProvider('lav-1')).fase, FaseReserva.seleccionando);
+  });
+
+  test('abandonar sin reserva no llama al backend', () async {
+    final repositorio = RepositorioReservasFalso();
+    final c = contenedor(repositorio, AbridorCheckoutFalso());
+
+    await c.read(reservaProvider('lav-1').notifier).abandonar();
+
+    expect(repositorio.verificaciones, isEmpty);
+    expect(repositorio.cancelaciones, isEmpty);
+  });
+
+  test('abandonar no rompe si la liberación falla', () async {
+    // Best-effort: el TTL del backend expira el turno impago igual, así que un
+    // fallo de red al salir no puede dejar la pantalla bloqueada.
+    final repositorio = RepositorioReservasFalso(
+      errorVerificar: const ApiException(CodigoError.sinConexion),
+    );
+    final c = contenedor(repositorio, AbridorCheckoutFalso());
+
+    await confirmar(c);
+    await c.read(reservaProvider('lav-1').notifier).abandonar();
+
+    final estado = c.read(reservaProvider('lav-1'));
+    expect(estado.fase, FaseReserva.seleccionando);
+    expect(estado.reserva, isNull);
+    expect(repositorio.cancelaciones, isEmpty);
+  });
 }

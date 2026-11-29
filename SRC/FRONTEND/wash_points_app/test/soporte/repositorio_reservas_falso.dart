@@ -122,6 +122,8 @@ class RepositorioReservasFalso implements RepositorioReservas {
       })>[];
   final List<String> consultas = <String>[];
   final List<String> verificaciones = <String>[];
+  final List<String> cancelaciones = <String>[];
+  Object? errorCancelar;
 
   @override
   Future<CatalogoLavadero> obtenerCatalogo(String lavaderoId) async {
@@ -188,5 +190,13 @@ class RepositorioReservasFalso implements RepositorioReservas {
       throw errorVerificar!;
     }
     return estadoTurno;
+  }
+
+  @override
+  Future<void> cancelarTurno(String turnoId) async {
+    cancelaciones.add(turnoId);
+    if (errorCancelar != null) {
+      throw errorCancelar!;
+    }
   }
 }

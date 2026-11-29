@@ -36,4 +36,10 @@ abstract interface class RepositorioReservas {
   /// Es la única forma de que el cliente vea la confirmación cuando el webhook
   /// no llega: el navegador nunca confirma nada por sí solo (RB-1).
   Future<Reserva> verificarPago(String turnoId);
+
+  /// Cancela un turno del cliente autenticado (slice-21, D-21.20).
+  ///
+  /// Se usa para liberar el intento impago cuando el cliente abandona el pago:
+  /// el puesto deja de estar bloqueado sin esperar al TTL.
+  Future<void> cancelarTurno(String turnoId);
 }

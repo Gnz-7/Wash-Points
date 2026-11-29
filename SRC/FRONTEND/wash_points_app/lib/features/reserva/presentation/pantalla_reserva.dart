@@ -68,6 +68,7 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
   bool _comprobanteMostrado = false;
 
   late final VoidCallback _detenerPolling;
+  late final Future<void> Function() _abandonar;
   StreamSubscription<EventoTiempoReal>? _eventosTiempoReal;
 
   EstadoReservaFlujo get _flujo =>
@@ -80,6 +81,11 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
     _detenerPolling = ref
         .read(reservaProvider(widget.lavaderoId).notifier)
         .detenerPolling;
+    // Se captura en initState: en `dispose` el `ref` del widget ya no es
+    // confiable, y salir de la pantalla debe abandonar el intento impago.
+    _abandonar = ref
+        .read(reservaProvider(widget.lavaderoId).notifier)
+        .abandonar;
     _eventosTiempoReal = ref
         .read(eventosTiempoRealProvider)
         .listen(_alRecibirEvento);
@@ -94,6 +100,10 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
   @override
   void dispose() {
     _detenerPolling();
+    // Slice-21 (D-21.20): volver atrás desde «Pagar la seña» abandona el
+    // intento. Limpia el estado local y libera el turno impago; si el pago ya
+    // se aprobó, no cancela nada (lo verifica contra Mercado Pago).
+    unawaited(_abandonar());
     unawaited(_eventosTiempoReal?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

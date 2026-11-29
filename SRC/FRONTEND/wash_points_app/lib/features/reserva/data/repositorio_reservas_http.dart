@@ -63,6 +63,16 @@ class RepositorioReservasHttp implements RepositorioReservas {
       cuerpo: const <String, dynamic>{},
     ),
   );
+
+  @override
+  Future<void> cancelarTurno(String turnoId) async {
+    // La respuesta trae el turno y el reembolso (`no_aplica / sin_pago` en un
+    // pendiente); el cliente solo necesita saber que la cancelación se aplicó.
+    await _api.enviar(
+      '/api/turnos/$turnoId/cancelar',
+      cuerpo: const <String, dynamic>{},
+    );
+  }
 }
 
 /// `yyyy-MM-dd` en hora local del dispositivo, sin zona: el backend interpreta
