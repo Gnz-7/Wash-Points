@@ -6,9 +6,12 @@ import 'package:wash_points_app/features/panel/domain/tipo_lavado_admin.dart';
 import 'package:wash_points_app/features/panel/presentation/catalogo/catalogo_notifier.dart';
 import 'package:wash_points_app/features/panel/presentation/catalogo/pantalla_catalogo.dart';
 import 'package:wash_points_app/features/panel/presentation/lavadero_actual.dart';
+import 'package:wash_points_app/features/panel/presentation/puestos/puestos_notifier.dart';
+import 'package:wash_points_app/features/reserva/domain/catalogo_lavadero.dart';
 import 'package:wash_points_app/features/reserva/presentation/reserva_notifier.dart';
 
 import '../../soporte/repositorio_catalogo_falso.dart';
+import '../../soporte/repositorio_puestos_falso.dart';
 import '../../soporte/repositorio_reservas_falso.dart';
 
 const _basico = TipoLavadoAdmin(
@@ -22,13 +25,25 @@ const _basico = TipoLavadoAdmin(
 
 Future<void> _montar(
   WidgetTester tester,
-  RepositorioCatalogoFalso repositorio,
-) async {
+  RepositorioCatalogoFalso repositorio, {
+  CatalogoLavadero? catalogo,
+  RepositorioPuestosFalso? puestos,
+}) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         repositorioCatalogoProvider.overrideWithValue(repositorio),
         lavaderoActualProvider.overrideWithValue('lavadero-5'),
+        // La tarjeta consulta qué puestos atienden cada servicio: con este
+        // doble no se abre ningún socket y el catálogo por defecto tiene un
+        // puesto sin restricciones, así que todos los servicios aparecen
+        // asignados.
+        repositorioPuestosProvider.overrideWithValue(
+          puestos ??
+              RepositorioPuestosFalso(
+                catalogo: catalogo ?? catalogoDeEjemplo(),
+              ),
+        ),
         // Cada escritura invalida el catálogo público de reserva (D-13.11):
         // con este doble la invalidación no abre ningún socket.
         repositorioReservasProvider.overrideWithValue(
@@ -63,6 +78,156 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('boton_editar_tipo_t1')), findsOneWidget);
+  });
+
+  testWidgets('muestra los puestos que atienden cada servicio', (
+    tester,
+  ) async {
+    await _montar(
+      tester,
+      RepositorioCatalogoFalso(tipos: <TipoLavadoAdmin>[_basico]),
+      catalogo: const CatalogoLavadero(
+        puestos: <PuestoResumen>[
+          PuestoResumen(
+            id: 'puesto-1',
+            nombre: 'Puesto 1',
+            tiposLavadoIds: <String>['t1'],
+          ),
+        ],
+        tipos: <TipoLavadoResumen>[],
+      ),
+    );
+
+    expect(find.byKey(const ValueKey('puestos_tipo_t1')), findsOneWidget);
+    expect(find.textContaining('Puesto 1'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sin_puestos_tipo_t1')), findsNothing);
+  });
+
+  testWidgets('advierte cuando el servicio no está asignado a ningún puesto', (
+    tester,
+  ) async {
+    await _montar(
+      tester,
+      RepositorioCatalogoFalso(tipos: <TipoLavadoAdmin>[_basico]),
+      catalogo: const CatalogoLavadero(
+        puestos: <PuestoResumen>[
+          PuestoResumen(
+            id: 'puesto-1',
+            nombre: 'Puesto 1',
+            tiposLavadoIds: <String>['otro-tipo'],
+          ),
+        ],
+        tipos: <TipoLavadoResumen>[],
+      ),
+    );
+
+    expect(find.byKey(const ValueKey('sin_puestos_tipo_t1')), findsOneWidget);
+    expect(
+      find.textContaining('no aparecerá disponible para reservar'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('no advierte por un servicio inactivo', (tester) async {
+    await _montar(
+      tester,
+      RepositorioCatalogoFalso(
+        tipos: <TipoLavadoAdmin>[
+          const TipoLavadoAdmin(
+            id: 't1',
+            nombre: 'Lavado básico',
+            duracionMinutos: 30,
+            precioTotal: 8000,
+            precioSena: 1500,
+            activo: false,
+          ),
+        ],
+      ),
+      catalogo: const CatalogoLavadero(
+        puestos: <PuestoResumen>[
+          PuestoResumen(
+            id: 'puesto-1',
+            nombre: 'Puesto 1',
+            tiposLavadoIds: <String>['otro-tipo'],
+          ),
+        ],
+        tipos: <TipoLavadoResumen>[],
+      ),
+    );
+
+    expect(find.byKey(const ValueKey('sin_puestos_tipo_t1')), findsNothing);
+  });
+
+  testWidgets('avisa y permite reintentar si no pudo consultar los puestos', (
+    tester,
+  ) async {
+    final puestos = RepositorioPuestosFalso(
+      catalogo: const CatalogoLavadero(
+        puestos: <PuestoResumen>[
+          PuestoResumen(
+            id: 'puesto-1',
+            nombre: 'Puesto 1',
+            tiposLavadoIds: <String>['t1'],
+          ),
+        ],
+        tipos: <TipoLavadoResumen>[],
+      ),
+      errorAlObtenerCatalogo: const ApiException(CodigoError.sinConexion),
+    );
+
+    await _montar(
+      tester,
+      RepositorioCatalogoFalso(tipos: <TipoLavadoAdmin>[_basico]),
+      puestos: puestos,
+    );
+
+    expect(find.byKey(const ValueKey('puestos_error_tipo_t1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sin_puestos_tipo_t1')), findsNothing);
+
+    puestos.errorAlObtenerCatalogo = null;
+    final reintentar = find.byKey(
+      const ValueKey('boton_reintentar_puestos_t1'),
+    );
+    await tester.ensureVisible(reintentar);
+    await tester.tap(reintentar);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('puestos_tipo_t1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('puestos_error_tipo_t1')), findsNothing);
+  });
+
+  testWidgets('el alta de un servicio reintenta la consulta de puestos', (
+    tester,
+  ) async {
+    final puestos = RepositorioPuestosFalso(catalogo: catalogoDeEjemplo());
+    await _montar(
+      tester,
+      RepositorioCatalogoFalso(),
+      puestos: puestos,
+    );
+
+    final consultasIniciales = puestos.catalogoPedidos;
+
+    await tester.enterText(
+      find.byKey(const ValueKey('campo_nombre_tipo')),
+      'Lavado premium',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('campo_duracion_tipo')),
+      '45',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('campo_precio_total_tipo')),
+      '12000',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('campo_precio_sena_tipo')),
+      '2000',
+    );
+    await tester.tap(find.byKey(const ValueKey('boton_guardar_tipo')));
+    await tester.pumpAndSettle();
+
+    expect(puestos.catalogoPedidos, greaterThan(consultasIniciales));
   });
 
   testWidgets('avisa que editar no modifica los turnos ya reservados', (

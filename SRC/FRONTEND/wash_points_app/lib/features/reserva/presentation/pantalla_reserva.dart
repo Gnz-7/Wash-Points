@@ -445,6 +445,18 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
           );
         }
 
+        // Ningún puesto activo atiende el servicio: no es que esté ocupado.
+        // Un aviso único explica mejor que N chips grisados «Ocupado».
+        if (datos.sinPuesto) {
+          return const _Aviso(
+            key: ValueKey('sin_puesto_asignado'),
+            color: EstiloCliente.ambar,
+            texto:
+                'Ningún puesto atiende este servicio por el momento. '
+                'Probá con otro servicio o consultá más tarde.',
+          );
+        }
+
         return Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -872,42 +884,50 @@ class _Etiqueta extends StatelessWidget {
 }
 
 class _Aviso extends StatelessWidget {
-  const _Aviso({required this.texto, super.key});
+  const _Aviso({required this.texto, this.color, super.key});
 
   final String texto;
 
+  /// Color del aviso. Por defecto el rojo de error; ámbar para avisos
+  /// informativos que no son un fallo.
+  final Color? color;
+
   @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-    padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(
-      color: EstiloCliente.rojo.withValues(alpha: 0.12),
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: EstiloCliente.rojo.withValues(alpha: 0.4)),
-    ),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        const Icon(
-          Icons.error_outline_rounded,
-          size: 18,
-          color: EstiloCliente.rojo,
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            texto,
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: EstiloCliente.texto,
-              height: 1.35,
+  Widget build(BuildContext context) {
+    final tono = color ?? EstiloCliente.rojo;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: tono.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tono.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(
+            Icons.error_outline_rounded,
+            size: 18,
+            color: tono,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              texto,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: EstiloCliente.texto,
+                height: 1.35,
+              ),
             ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 class _ErrorCatalogo extends StatelessWidget {

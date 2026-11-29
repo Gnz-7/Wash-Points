@@ -189,6 +189,32 @@ public sealed class ServicioSlotsTest
     }
 
     [Fact]
+    public async Task UnServicioSinPuestosCompatiblesMarcaSinPuesto()
+    {
+        // El único puesto atiende otro servicio: no es falta de capacidad
+        // (`ocupado`), es falta de oferta (`sin_puesto`). El cliente muestra
+        // un aviso único en vez de una grilla entera grisada.
+        var contexto = new Contexto(
+            tiposPorPuesto: (puestos, otroTipo) =>
+                new Dictionary<Guid, IReadOnlyList<Guid>>
+                {
+                    [puestos[0].Id] = [otroTipo.Id],
+                });
+
+        var grilla = await contexto.ObtenerAsync(Sabado);
+
+        Assert.NotEmpty(grilla.Slots);
+        Assert.All(
+            grilla.Slots,
+            slot =>
+            {
+                Assert.False(slot.Disponible);
+                Assert.Equal(0, slot.PuestosLibres);
+                Assert.Equal("sin_puesto", slot.Motivo);
+            });
+    }
+
+    [Fact]
     public async Task UnDiaSinFranjasDevuelveLaGrillaCerrada()
     {
         var contexto = new Contexto();

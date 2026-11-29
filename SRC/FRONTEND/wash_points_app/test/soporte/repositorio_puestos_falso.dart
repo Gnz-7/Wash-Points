@@ -16,6 +16,7 @@ class RepositorioPuestosFalso implements RepositorioPuestos {
     this.errorAlDesactivar,
     this.errorAlActivar,
     this.errorAlAsignarTipos,
+    this.errorAlObtenerCatalogo,
   }) : puestos = puestos ?? <PuestoAdmin>[];
 
   final List<PuestoAdmin> puestos;
@@ -29,10 +30,18 @@ class RepositorioPuestosFalso implements RepositorioPuestos {
   final Object? errorAlActivar;
   final Object? errorAlAsignarTipos;
 
+  /// Fuerza el fallo de [obtenerCatalogo]. Es mutable a propósito: un test
+  /// puede limpiarlo y comprobar que el reintento de la pantalla funciona.
+  Object? errorAlObtenerCatalogo;
+
   int creaciones = 0;
   int desactivaciones = 0;
   int activaciones = 0;
   int asignaciones = 0;
+
+  /// Consultas a [obtenerCatalogo], para verificar que una escritura del
+  /// catálogo la reintenta.
+  int catalogoPedidos = 0;
 
   /// Tipos enviados en cada [asignarTipos], en orden.
   final List<List<String>> asignacionesPedidas = <List<String>>[];
@@ -87,12 +96,19 @@ class RepositorioPuestosFalso implements RepositorioPuestos {
   }
 
   @override
-  Future<CatalogoLavadero> obtenerCatalogo(String lavaderoId) async =>
-      catalogo ??
-      const CatalogoLavadero(
-        puestos: <PuestoResumen>[],
-        tipos: <TipoLavadoResumen>[],
-      );
+  Future<CatalogoLavadero> obtenerCatalogo(String lavaderoId) async {
+    catalogoPedidos++;
+
+    if (errorAlObtenerCatalogo != null) {
+      throw errorAlObtenerCatalogo!;
+    }
+
+    return catalogo ??
+        const CatalogoLavadero(
+          puestos: <PuestoResumen>[],
+          tipos: <TipoLavadoResumen>[],
+        );
+  }
 
   @override
   Future<List<String>> asignarTipos(

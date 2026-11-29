@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errores/api_exception.dart';
 import '../../../../core/red/cliente_http.dart';
+import '../../../reserva/domain/catalogo_lavadero.dart';
 import '../../data/repositorio_puestos_http.dart';
 import '../../domain/puesto_admin.dart';
 import '../../domain/repositorio_puestos.dart';
@@ -71,6 +72,9 @@ class PuestosNotifier extends AsyncNotifier<EstadoPuestos> {
       state = AsyncData(
         actual.conPuestos(<PuestoAdmin>[...actual.puestos, nuevo]),
       );
+      // Un puesto nuevo atiende todos los servicios hasta que se le asigne
+      // alguno: el catálogo del panel tiene que reflejarlo.
+      ref.invalidate(catalogoDePuestosProvider);
       return true;
     } on ApiException catch (error) {
       state = AsyncData(actual.conError(error.mensaje, error.detalle));
@@ -104,6 +108,7 @@ class PuestosNotifier extends AsyncNotifier<EstadoPuestos> {
           ],
         ),
       );
+      ref.invalidate(catalogoDePuestosProvider);
     } on ApiException catch (error, stackTrace) {
       if (anterior == null) {
         state = AsyncError(error, stackTrace);
@@ -138,6 +143,8 @@ class PuestosNotifier extends AsyncNotifier<EstadoPuestos> {
             cada.id == conTipos.id ? conTipos : cada,
         ]),
       );
+      // Activar o desactivar un puesto cambia qué servicios quedan ofertados.
+      ref.invalidate(catalogoDePuestosProvider);
     } on ApiException catch (error) {
       state = AsyncData(actual.conError(error.mensaje, error.detalle));
     }
@@ -173,6 +180,7 @@ class PuestosNotifier extends AsyncNotifier<EstadoPuestos> {
             ])
             .conError(null, null),
       );
+      ref.invalidate(catalogoDePuestosProvider);
       return true;
     } on ApiException catch (error) {
       state = AsyncData(actual.conError(error.mensaje, error.detalle));
@@ -194,3 +202,18 @@ class PuestosNotifier extends AsyncNotifier<EstadoPuestos> {
 final puestosProvider = AsyncNotifierProvider<PuestosNotifier, EstadoPuestos>(
   PuestosNotifier.new,
 );
+
+/// Catálogo que publica el servidor: puestos activos y qué servicios atiende
+/// cada uno.
+///
+/// El listado de puestos no publica `tiposLavadoIds`, así que el catálogo del
+/// panel lo consulta aparte para mostrar a qué puestos está adherido cada
+/// servicio. Se invalida en cada mutación de puestos (alta, activación,
+/// desactivación y asignación de servicios).
+final catalogoDePuestosProvider = FutureProvider<CatalogoLavadero>((
+  ref,
+) async {
+  final lavaderoId = ref.watch(lavaderoActualProvider);
+
+  return ref.watch(repositorioPuestosProvider).obtenerCatalogo(lavaderoId);
+});

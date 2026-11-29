@@ -12,7 +12,11 @@ public sealed record FranjaSlot(TimeOnly Apertura, TimeOnly Cierre);
 /// Hay al menos un puesto compatible libre y el inicio respeta la anticipación.
 /// </param>
 /// <param name="PuestosLibres">Puestos activos y compatibles sin turno que solape.</param>
-/// <param name="Motivo"><c>ocupado</c>, <c>anticipacion</c> o <c>null</c> si está disponible.</param>
+/// <param name="Motivo">
+/// <c>ocupado</c>, <c>anticipacion</c>, <c>sin_puesto</c> o <c>null</c> si está
+/// disponible. <c>sin_puesto</c> significa que ningún puesto activo atiende el
+/// servicio consultado: no es falta de capacidad, es falta de oferta.
+/// </param>
 public sealed record SlotCalculado(
     TimeOnly Inicio,
     TimeOnly Fin,

@@ -9,6 +9,7 @@ import '../../data/repositorio_catalogo_http.dart';
 import '../../domain/repositorio_catalogo.dart';
 import '../../domain/tipo_lavado_admin.dart';
 import '../lavadero_actual.dart';
+import '../puestos/puestos_notifier.dart';
 
 /// Repositorio del catálogo de tipos de lavado del panel.
 final repositorioCatalogoProvider = Provider<RepositorioCatalogo>(
@@ -105,6 +106,7 @@ class CatalogoAdminNotifier extends AsyncNotifier<EstadoCatalogo> {
         actual.conTipos(_ordenados(<TipoLavadoAdmin>[...actual.tipos, nuevo])),
       );
       _invalidarCatalogoPublico(lavaderoId);
+      _invalidarPuestosDeLosServicios();
 
       return true;
     } on ApiException catch (error) {
@@ -145,6 +147,7 @@ class CatalogoAdminNotifier extends AsyncNotifier<EstadoCatalogo> {
         ),
       );
       _invalidarCatalogoPublico(lavaderoId);
+      _invalidarPuestosDeLosServicios();
 
       return true;
     } on ApiException catch (error) {
@@ -175,6 +178,7 @@ class CatalogoAdminNotifier extends AsyncNotifier<EstadoCatalogo> {
         ]),
       );
       _invalidarCatalogoPublico(lavaderoId);
+      _invalidarPuestosDeLosServicios();
     } on ApiException catch (error) {
       state = AsyncData(actual.conError(error.mensaje, error.detalle));
     }
@@ -224,6 +228,12 @@ class CatalogoAdminNotifier extends AsyncNotifier<EstadoCatalogo> {
   /// El catálogo público sale de caché después de cada escritura (D-13.11).
   void _invalidarCatalogoPublico(String lavaderoId) =>
       ref.invalidate(catalogoProvider(lavaderoId));
+
+  /// La tarjeta de cada servicio muestra qué puestos lo atienden. Si esa
+  /// consulta auxiliar había fallado, una escritura del catálogo la reintenta
+  /// en vez de dejar la tarjeta muda hasta el próximo arranque.
+  void _invalidarPuestosDeLosServicios() =>
+      ref.invalidate(catalogoDePuestosProvider);
 }
 
 final catalogoAdminProvider =

@@ -52,13 +52,14 @@ class SlotDisponible {
   /// Puestos activos y compatibles que quedan libres en ese intervalo.
   final int puestosLibres;
 
-  /// `ocupado`, `anticipacion`, o `null` si está disponible.
+  /// `ocupado`, `anticipacion`, `sin_puesto` o `null` si está disponible.
   final String? motivo;
 
   /// Motivo en español para la UI; `null` cuando el slot se puede elegir.
   String? get motivoVisible => switch (motivo) {
     'ocupado' => 'Ocupado',
     'anticipacion' => 'Muy próximo',
+    'sin_puesto' => 'Sin puesto',
     _ => null,
   };
 
@@ -111,6 +112,11 @@ class GrillaSlots {
 
   /// ¿Hay algún horario elegible?
   bool get sinCupo => !slots.any((slot) => slot.disponible);
+
+  /// Todos los horarios existen pero ningún puesto activo atiende el servicio.
+  /// La UI muestra un aviso único en vez de una grilla grisada.
+  bool get sinPuesto =>
+      slots.isNotEmpty && slots.every((slot) => slot.motivo == 'sin_puesto');
 }
 
 String _texto(Object? valor) => valor is String ? valor : '';

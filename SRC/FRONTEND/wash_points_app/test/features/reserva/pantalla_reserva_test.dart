@@ -6,6 +6,7 @@ import 'package:wash_points_app/core/errores/api_exception.dart';
 import 'package:wash_points_app/core/tiempo_real/evento_tiempo_real.dart';
 import 'package:wash_points_app/core/tiempo_real/tiempo_real_notifier.dart';
 import 'package:wash_points_app/features/reserva/domain/catalogo_lavadero.dart';
+import 'package:wash_points_app/features/reserva/domain/grilla_slots.dart';
 import 'package:wash_points_app/features/reserva/domain/reserva.dart';
 import 'package:wash_points_app/features/reserva/presentation/pantalla_reserva.dart';
 import 'package:wash_points_app/features/reserva/presentation/reserva_notifier.dart';
@@ -120,6 +121,47 @@ void main() {
 
     await tester.ensureVisible(confirmar);
     expect(tester.widget<FilledButton>(confirmar).onPressed, isNotNull);
+  });
+
+  testWidgets('sin puestos asignados muestra un aviso único en la grilla', (
+    tester,
+  ) async {
+    final repositorio = RepositorioReservasFalso(
+      grilla: grillaDeEjemplo(
+        slots: const <SlotDisponible>[
+          SlotDisponible(
+            inicio: '10:00',
+            fin: '10:30',
+            disponible: false,
+            puestosLibres: 0,
+            motivo: 'sin_puesto',
+          ),
+          SlotDisponible(
+            inicio: '10:30',
+            fin: '11:00',
+            disponible: false,
+            puestosLibres: 0,
+            motivo: 'sin_puesto',
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(app(repositorio));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('opcion_tipo_tipo-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hoy'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('sin_puesto_asignado')), findsOneWidget);
+    expect(
+      find.textContaining('Ningún puesto atiende este servicio'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('opcion_slot_1000')), findsNothing);
+    expect(find.textContaining('Ocupado'), findsNothing);
   });
 
   testWidgets('al confirmar queda esperando el pago con su checkout', (

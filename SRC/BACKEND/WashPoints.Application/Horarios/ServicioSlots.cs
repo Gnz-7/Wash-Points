@@ -32,6 +32,14 @@ public sealed class ServicioSlots
     /// <summary>Motivo de un slot demasiado próximo al momento de consultar.</summary>
     public const string MotivoAnticipacion = "anticipacion";
 
+    /// <summary>
+    /// Motivo de un slot cuando ningún puesto activo atiende el servicio
+    /// consultado (p. ej. un servicio recién creado sin asignar a ningún
+    /// puesto). Es distinto de <see cref="MotivoOcupado"/>: no hay capacidad
+    /// para ese servicio, no es que esté tomada.
+    /// </summary>
+    public const string MotivoSinPuesto = "sin_puesto";
+
     private readonly IConsultaCatalogo _catalogo;
     private readonly IHorarioRepositorio _horarios;
     private readonly IOcupacionRepositorio _ocupacion;
@@ -115,6 +123,11 @@ public sealed class ServicioSlots
         var limiteAnticipacion = ahoraUtc.AddMinutes(_agenda.AnticipacionMinimaMinutos);
         var slots = new List<SlotCalculado>();
 
+        // Sin puestos compatibles no hay nada que ofertar: el motivo es
+        // `sin_puesto`, no `ocupado` (el cliente muestra un aviso único en vez
+        // de una grilla entera grisada).
+        var hayPuestoCompatible = puestos.Length > 0;
+
         foreach (var franja in franjas)
         {
             for (var inicio = franja.Apertura;
@@ -140,7 +153,11 @@ public sealed class ServicioSlots
                     libres,
                     disponible
                         ? null
-                        : respetaAnticipacion ? MotivoOcupado : MotivoAnticipacion));
+                        : !hayPuestoCompatible
+                            ? MotivoSinPuesto
+                            : respetaAnticipacion
+                                ? MotivoOcupado
+                                : MotivoAnticipacion));
             }
         }
 

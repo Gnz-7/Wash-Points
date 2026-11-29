@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errores/api_exception.dart';
+import '../../../reserva/domain/catalogo_lavadero.dart';
 import '../../domain/tipo_lavado_admin.dart';
+import '../puestos/puestos_notifier.dart';
 import 'catalogo_notifier.dart';
 
 /// Catálogo de tipos de lavado del lavadero (slice-13, CU-05, T-137).
@@ -44,6 +46,11 @@ class _PantallaCatalogoState extends ConsumerState<PantallaCatalogo> {
   Widget build(BuildContext context) {
     final estado = ref.watch(catalogoAdminProvider);
 
+    // Qué puestos atienden cada servicio. La tarjeta resuelve el estado de la
+    // consulta (carga, error con reintento o datos): antes un fallo silencioso
+    // se veía igual que «no hay puestos asignados».
+    final catalogo = ref.watch(catalogoDePuestosProvider);
+
     return Semantics(
       identifier: 'pantalla_catalogo',
       child: Material(
@@ -68,7 +75,12 @@ class _PantallaCatalogoState extends ConsumerState<PantallaCatalogo> {
                 return Padding(
                   key: const ValueKey('pantalla_catalogo'),
                   padding: EdgeInsets.all(movil ? 8 : 12),
-                  child: _contenido(context, estado, movil: movil),
+                  child: _contenido(
+                    context,
+                    estado,
+                    catalogo: catalogo,
+                    movil: movil,
+                  ),
                 );
               },
             ),
@@ -81,6 +93,7 @@ class _PantallaCatalogoState extends ConsumerState<PantallaCatalogo> {
   Widget _contenido(
     BuildContext context,
     AsyncValue<EstadoCatalogo> estado, {
+    required AsyncValue<CatalogoLavadero> catalogo,
     required bool movil,
   }) {
     final datos = estado.valueOrNull;
@@ -127,7 +140,7 @@ class _PantallaCatalogoState extends ConsumerState<PantallaCatalogo> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             ...secciones,
-            _lista(context, estado, enColumna: true),
+            _lista(context, estado, catalogo: catalogo, enColumna: true),
           ],
         ),
       );
@@ -137,7 +150,14 @@ class _PantallaCatalogoState extends ConsumerState<PantallaCatalogo> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         ...secciones,
-        Expanded(child: _lista(context, estado, enColumna: false)),
+        Expanded(
+          child: _lista(
+            context,
+            estado,
+            catalogo: catalogo,
+            enColumna: false,
+          ),
+        ),
       ],
     );
   }
@@ -262,6 +282,7 @@ class _PantallaCatalogoState extends ConsumerState<PantallaCatalogo> {
   Widget _lista(
     BuildContext context,
     AsyncValue<EstadoCatalogo> estado, {
+    required AsyncValue<CatalogoLavadero> catalogo,
     required bool enColumna,
   }) {
     Widget conEspacio(Widget hijo) => enColumna
@@ -321,21 +342,29 @@ class _PantallaCatalogoState extends ConsumerState<PantallaCatalogo> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              for (final tipo in datos.tipos) _tarjeta(context, tipo),
+              for (final tipo in datos.tipos)
+                _tarjeta(context, tipo, catalogo: catalogo),
             ],
           );
         }
 
         return ListView.builder(
           itemCount: datos.tipos.length,
-          itemBuilder: (context, indice) =>
-              _tarjeta(context, datos.tipos[indice]),
+          itemBuilder: (context, indice) => _tarjeta(
+            context,
+            datos.tipos[indice],
+            catalogo: catalogo,
+          ),
         );
       },
     );
   }
 
-  Widget _tarjeta(BuildContext context, TipoLavadoAdmin tipo) {
+  Widget _tarjeta(
+    BuildContext context,
+    TipoLavadoAdmin tipo, {
+    required AsyncValue<CatalogoLavadero> catalogo,
+  }) {
     final estilo = Theme.of(context).textTheme.bodySmall;
 
     return AnimatedSwitcher(
@@ -382,6 +411,10 @@ class _PantallaCatalogoState extends ConsumerState<PantallaCatalogo> {
                   'Seña: ${_importe(tipo.precioSena)}',
                   style: estilo,
                 ),
+                if (tipo.activo) ...<Widget>[
+                  const SizedBox(height: 6),
+                  _asignacionPuestos(context, tipo, catalogo),
+                ],
                 const SizedBox(height: 8),
                 Wrap(
                   alignment: WrapAlignment.end,
@@ -414,6 +447,108 @@ class _PantallaCatalogoState extends ConsumerState<PantallaCatalogo> {
       ),
     );
   }
+
+  /// Puestos activos que ofrecen el servicio.
+  ///
+  /// Un puesto sin restricciones atiende todos los servicios (D-17.7). Si
+  /// ninguno lo atiende, el servicio no se puede reservar y el panel lo avisa:
+  /// sin este aviso parecía que la grilla del cliente estaba toda ocupada.
+  ///
+  /// La consulta auxiliar tiene su propio ciclo de vida: mientras carga se dice
+  /// que se está consultando y, si falla, se ofrece reintentarla. Antes el
+  /// fallo dejaba la tarjeta sin línea y sin aviso, indistinguible de «no hay
+  /// puestos asignados».
+  Widget _asignacionPuestos(
+    BuildContext context,
+    TipoLavadoAdmin tipo,
+    AsyncValue<CatalogoLavadero> catalogo,
+  ) => catalogo.when(
+    data: (datos) => _puestosDelServicio(context, tipo, datos),
+    loading: () => Text(
+      'Consultando puestos asignados…',
+      key: ValueKey('puestos_cargando_tipo_${tipo.id}'),
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+    error: (_, _) => _avisoConsultaPuestos(context, tipo),
+  );
+
+  Widget _puestosDelServicio(
+    BuildContext context,
+    TipoLavadoAdmin tipo,
+    CatalogoLavadero catalogo,
+  ) {
+    final nombres = <String>[
+      for (final puesto in catalogo.puestos)
+        if (puesto.atiende(tipo.id)) puesto.nombre,
+    ];
+
+    if (nombres.isEmpty) {
+      return Container(
+        key: ValueKey('sin_puestos_tipo_${tipo.id}'),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Icon(
+              Icons.warning_amber_outlined,
+              size: 18,
+              color: Color(0xFFB45309),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Sin puestos asignados — no aparecerá disponible para reservar.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: const Color(0xFF92400E),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Text(
+      'Puestos: ${nombres.join(', ')}',
+      key: ValueKey('puestos_tipo_${tipo.id}'),
+      style: Theme.of(context).textTheme.bodySmall,
+    );
+  }
+
+  /// La consulta de puestos falló: se avisa y se puede reintentar sin recargar
+  /// el catálogo entero.
+  Widget _avisoConsultaPuestos(BuildContext context, TipoLavadoAdmin tipo) =>
+      Row(
+        key: ValueKey('puestos_error_tipo_${tipo.id}'),
+        children: <Widget>[
+          const Icon(
+            Icons.warning_amber_outlined,
+            size: 18,
+            color: Color(0xFFB45309),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'No pudimos consultar los puestos asignados.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: const Color(0xFF92400E),
+              ),
+            ),
+          ),
+          TextButton(
+            key: ValueKey('boton_reintentar_puestos_${tipo.id}'),
+            onPressed: () => ref.invalidate(catalogoDePuestosProvider),
+            child: const Text('Reintentar'),
+          ),
+        ],
+      );
 
   void _iniciarEdicion(TipoLavadoAdmin tipo) {
     setState(() {
