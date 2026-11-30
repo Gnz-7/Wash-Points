@@ -1,13 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wash_points_app/core/errores/api_exception.dart';
+import 'package:wash_points_app/features/panel/domain/cobro_sena.dart';
 import 'package:wash_points_app/features/panel/domain/estado_turno_agenda.dart';
 import 'package:wash_points_app/features/panel/domain/turno_agenda.dart';
+import 'package:wash_points_app/features/panel/domain/turno_espontaneo.dart';
 import 'package:wash_points_app/features/panel/presentation/agenda/agenda_notifier.dart';
 import 'package:wash_points_app/features/panel/presentation/agenda/espontanea_notifier.dart';
 import 'package:wash_points_app/features/panel/presentation/lavadero_actual.dart';
+import 'package:wash_points_app/features/reserva/presentation/reserva_notifier.dart';
 
 import '../../soporte/repositorio_agenda_falso.dart';
+import '../../soporte/repositorio_reservas_falso.dart';
 
 TurnoAgenda _turno() => TurnoAgenda(
       turnoId: 't1',
@@ -20,10 +24,23 @@ TurnoAgenda _turno() => TurnoAgenda(
       hasta: DateTime(2026, 10, 31, 9, 40),
     );
 
-ProviderContainer _contenedor(RepositorioAgendaFalso repositorio) {
+const TurnoEspontaneo _pendiente = TurnoEspontaneo(
+  id: 'turno-10',
+  estado: EstadoTurnoAgenda.pendientePago,
+  precioSena: 1000,
+  initPoint: 'https://mp.example/checkout',
+);
+
+ProviderContainer _contenedor(
+  RepositorioAgendaFalso repositorio, {
+  RepositorioReservasFalso? reservas,
+}) {
   final contenedor = ProviderContainer(
     overrides: <Override>[
       repositorioAgendaProvider.overrideWithValue(repositorio),
+      repositorioReservasProvider.overrideWithValue(
+        reservas ?? RepositorioReservasFalso(),
+      ),
       lavaderoActualProvider.overrideWithValue('lavadero-5'),
     ],
   );
@@ -33,7 +50,7 @@ ProviderContainer _contenedor(RepositorioAgendaFalso repositorio) {
 }
 
 void main() {
-  test('arranca sin selección', () {
+  test('arranca sin selección y cobrando en efectivo', () {
     final contenedor = _contenedor(RepositorioAgendaFalso());
 
     final estado = contenedor.read(espontaneaProvider);
@@ -41,23 +58,108 @@ void main() {
     expect(estado.puestoId, isNull);
     expect(estado.tipoLavadoId, isNull);
     expect(estado.inicio, isNull);
+    expect(estado.cobro, CobroSena.efectivo);
     expect(estado.completo, isFalse);
+    expect(estado.turno, isNull);
   });
 
-  test('elegir puesto, tipo y hora arma la selección', () {
+  test('elegir puesto, tipo, hora y cobro arma la selección', () {
     final contenedor = _contenedor(RepositorioAgendaFalso());
     final notifier = contenedor.read(espontaneaProvider.notifier);
 
     notifier.seleccionarPuesto('p1');
     notifier.seleccionarTipo('tipo1');
     notifier.cambiarInicio(DateTime(2026, 10, 31, 9, 30));
+    notifier.seleccionarCobro(CobroSena.mercadopago);
 
     final estado = contenedor.read(espontaneaProvider);
 
     expect(estado.puestoId, 'p1');
     expect(estado.tipoLavadoId, 'tipo1');
     expect(estado.inicio, DateTime(2026, 10, 31, 9, 30));
+    expect(estado.cobro, CobroSena.mercadopago);
     expect(estado.completo, isTrue);
+  });
+
+  test('cargar los horarios deja sólo los disponibles del puesto', () async {
+    final reservas = RepositorioReservasFalso();
+    final contenedor = _contenedor(RepositorioAgendaFalso(), reservas: reservas);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+
+    await notifier.cargarHorarios(
+      lavaderoId: 'lavadero-5',
+      fecha: DateTime(2026, 10, 29),
+    );
+
+    final estado = contenedor.read(espontaneaProvider);
+    expect(estado.cargandoHorarios, isFalse);
+    expect(estado.errorHorarios, isNull);
+    expect(
+      estado.horarios.map((slot) => slot.inicio).toList(),
+      <String>['10:00'],
+      reason: 'los slots ocupados no se ofrecen',
+    );
+    expect(reservas.slotsPedidos.single.lavaderoId, 'lavadero-5');
+    expect(reservas.slotsPedidos.single.tipoLavadoId, 'tipo1');
+    expect(reservas.slotsPedidos.single.puestoId, 'p1');
+  });
+
+  test('cambiar el tipo limpia el horario y la grilla anterior', () async {
+    final contenedor = _contenedor(RepositorioAgendaFalso());
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+    await notifier.cargarHorarios(
+      lavaderoId: 'lavadero-5',
+      fecha: DateTime(2026, 10, 29),
+    );
+    notifier.cambiarInicio(DateTime(2026, 10, 29, 10));
+
+    notifier.seleccionarTipo('tipo2');
+
+    final estado = contenedor.read(espontaneaProvider);
+    expect(estado.inicio, isNull);
+    expect(estado.horarios, isEmpty);
+    expect(estado.completo, isFalse);
+  });
+
+  test('un fallo de la grilla no borra la selección', () async {
+    final reservas = RepositorioReservasFalso(
+      errorSlots: const ApiException(CodigoError.sinConexion),
+    );
+    final contenedor = _contenedor(RepositorioAgendaFalso(), reservas: reservas);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+
+    await notifier.cargarHorarios(
+      lavaderoId: 'lavadero-5',
+      fecha: DateTime(2026, 10, 29),
+    );
+
+    final estado = contenedor.read(espontaneaProvider);
+    expect(estado.cargandoHorarios, isFalse);
+    expect(estado.errorHorarios, isNotNull);
+    expect(estado.horarios, isEmpty);
+    expect(estado.puestoId, 'p1');
+    expect(estado.tipoLavadoId, 'tipo1');
+  });
+
+  test('sin tipo elegido no se consulta la grilla', () async {
+    final reservas = RepositorioReservasFalso();
+    final contenedor = _contenedor(RepositorioAgendaFalso(), reservas: reservas);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+
+    await notifier.cargarHorarios(
+      lavaderoId: 'lavadero-5',
+      fecha: DateTime(2026, 10, 29),
+    );
+
+    expect(reservas.slotsPedidos, isEmpty);
+    expect(contenedor.read(espontaneaProvider).horarios, isEmpty);
   });
 
   test('sin selección completa no se llama al repositorio', () async {
@@ -73,8 +175,14 @@ void main() {
     expect(contenedor.read(espontaneaProvider).errorAccion, isNotNull);
   });
 
-  test('un alta exitosa refresca la agenda', () async {
-    final repositorio = RepositorioAgendaFalso(turnos: <TurnoAgenda>[_turno()]);
+  test('un alta en efectivo refresca la agenda y deja el comprobante', () async {
+    final repositorio = RepositorioAgendaFalso(
+      turnos: <TurnoAgenda>[_turno()],
+      comprobanteDevuelto: const ComprobanteEspontaneo(
+        qr: 'QR-COMPROBANTE',
+        codigo: 'ABC123',
+      ),
+    );
     final contenedor = _contenedor(repositorio);
     await contenedor.read(agendaProvider.future);
     final antes = repositorio.listadas;
@@ -89,13 +197,92 @@ void main() {
     expect(registrado, isTrue);
     expect(repositorio.espontaneasPedidas.single.puestoId, 'p1');
     expect(repositorio.espontaneasPedidas.single.tipoLavadoId, 'tipo1');
-    expect(repositorio.espontaneasPedidas.single.inicio, DateTime(2026, 10, 31, 9, 30));
+    expect(
+      repositorio.espontaneasPedidas.single.inicio,
+      DateTime(2026, 10, 31, 9, 30),
+    );
+    expect(repositorio.espontaneasPedidas.single.cobro, CobroSena.efectivo);
     expect(
       repositorio.listadas,
       greaterThan(antes),
       reason: 'la agenda se refresca para mostrar el turno espontáneo',
     );
-    expect(contenedor.read(espontaneaProvider).registrado, isTrue);
+
+    final estado = contenedor.read(espontaneaProvider);
+    expect(estado.listo, isTrue);
+    expect(estado.esperandoPago, isFalse);
+    expect(estado.qr, 'QR-COMPROBANTE');
+    expect(estado.codigo, 'ABC123');
+  });
+
+  test('el cobro con Mercado Pago deja el turno pendiente y con initPoint',
+      () async {
+    final repositorio = RepositorioAgendaFalso(espontaneaDevuelta: _pendiente);
+    final contenedor = _contenedor(repositorio);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+    notifier.cambiarInicio(DateTime(2026, 10, 31, 9, 30));
+    notifier.seleccionarCobro(CobroSena.mercadopago);
+
+    await notifier.registrar();
+
+    final estado = contenedor.read(espontaneaProvider);
+    expect(repositorio.espontaneasPedidas.single.cobro, CobroSena.mercadopago);
+    expect(estado.esperandoPago, isTrue);
+    expect(estado.listo, isFalse);
+    expect(estado.turno?.initPoint, 'https://mp.example/checkout');
+    expect(estado.qr, isNull);
+  });
+
+  test('cuando el pago se acredita, el sondeo trae el comprobante', () async {
+    final repositorio = RepositorioAgendaFalso(
+      espontaneaDevuelta: _pendiente,
+      estadoSondeo: EstadoTurnoAgenda.confirmado,
+      comprobanteDevuelto: const ComprobanteEspontaneo(
+        qr: 'QR-COMPROBANTE',
+        codigo: 'ABC123',
+      ),
+    );
+    final contenedor = _contenedor(repositorio);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+    notifier.cambiarInicio(DateTime(2026, 10, 31, 9, 30));
+    notifier.seleccionarCobro(CobroSena.mercadopago);
+    await notifier.registrar();
+
+    await notifier.verificarSena();
+
+    final estado = contenedor.read(espontaneaProvider);
+    expect(repositorio.sondeos, 1);
+    expect(repositorio.estadosConsultados.single, 'turno-10');
+    expect(estado.esperandoPago, isFalse);
+    expect(estado.listo, isTrue);
+    expect(estado.qr, 'QR-COMPROBANTE');
+    expect(estado.codigo, 'ABC123');
+  });
+
+  test('un sondeo fallido conserva el turno pendiente sin romper el diálogo',
+      () async {
+    final repositorio = RepositorioAgendaFalso(
+      espontaneaDevuelta: _pendiente,
+      errorAlConsultarEstado: const ApiException(CodigoError.sinConexion),
+    );
+    final contenedor = _contenedor(repositorio);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+    notifier.cambiarInicio(DateTime(2026, 10, 31, 9, 30));
+    notifier.seleccionarCobro(CobroSena.mercadopago);
+    await notifier.registrar();
+
+    await notifier.verificarSena();
+
+    final estado = contenedor.read(espontaneaProvider);
+    expect(estado.esperandoPago, isTrue);
+    expect(estado.turno?.id, 'turno-10');
+    expect(estado.verificando, isFalse);
   });
 
   test('un slot ocupado conserva la selección y muestra el detalle',
@@ -121,7 +308,7 @@ void main() {
     expect(estado.detalleAccion, 'El puesto ya está ocupado a las 09:30.');
     expect(estado.puestoId, 'p1', reason: 'la selección previa no se pierde');
     expect(estado.tipoLavadoId, 'tipo1');
-    expect(estado.registrado, isFalse);
+    expect(estado.turno, isNull);
   });
 
   test('reiniciar limpia la selección y el error', () async {
@@ -141,5 +328,6 @@ void main() {
     expect(estado.puestoId, isNull);
     expect(estado.errorAccion, isNull);
     expect(estado.detalleAccion, isNull);
+    expect(estado.turno, isNull);
   });
 }

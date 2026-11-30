@@ -14,10 +14,14 @@ abstract interface class RepositorioReservas {
   Future<CatalogoLavadero> obtenerCatalogo(String lavaderoId);
 
   /// Grilla de [fecha] para [tipoLavadoId]; la fecha viaja como día local.
+  ///
+  /// [puestoId] es opcional y limitativo: el panel de demanda espontánea ya
+  /// eligió el puesto y sólo debe ver los horarios que ese puesto puede cubrir.
   Future<GrillaSlots> obtenerSlots({
     required String lavaderoId,
     required DateTime fecha,
     required String tipoLavadoId,
+    String? puestoId,
   });
 
   Future<Reserva> crearReserva({

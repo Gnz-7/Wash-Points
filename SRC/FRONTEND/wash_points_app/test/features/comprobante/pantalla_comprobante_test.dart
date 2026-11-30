@@ -52,7 +52,7 @@ void main() {
     expect(qr.backgroundColor, Colors.white);
     expect(qr.eyeStyle.color, Colors.black);
     expect(qr.dataModuleStyle.color, Colors.black);
-    expect(find.text('WPK-7Q4M-2XB9'), findsOneWidget);
+    expect(find.text('7Q4M-2XB9'), findsOneWidget);
     expect(find.byKey(const ValueKey('boton_volver_inicio')), findsOneWidget);
   });
 
@@ -113,7 +113,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('WPK-7Q4M-2XB9'), findsOneWidget);
+      expect(find.text('7Q4M-2XB9'), findsOneWidget);
       expect(find.byKey(const ValueKey('detalle_comprobante')), findsNothing);
       expect(falso.pedidos, ['turno-9']);
     },

@@ -209,10 +209,62 @@ public sealed class Turno
     }
 
     /// <summary>
-    /// Crea el turno de una demanda espontánea (CU-07): nace directamente en
-    /// <see cref="EstadoTurno.EnCurso"/> y ocupa el puesto de inmediato, sin seña
-    /// ni comprobante. Es la única fábrica que no pasa por
-    /// <see cref="EstadoTurno.PendientePago"/> (SPECS/slice-03, decisiones D1/D9).
+    /// Crea el turno de una demanda espontánea (CU-07) cobrada en efectivo: nace
+    /// <see cref="EstadoTurno.Confirmado"/>, ocupa el puesto de inmediato y
+    /// registra la seña cobrada. Pasa por <see cref="TransicionarA"/> para que la
+    /// máquina de estados fije <c>ConfirmadoEn</c>, que es lo que necesita el
+    /// comprobante (RB-1, RB-3).
+    /// </summary>
+    public static Turno CrearEspontaneoConfirmado(
+        Guid lavaderoId,
+        Guid puestoId,
+        Guid clienteId,
+        Guid tipoLavadoId,
+        DateTime inicioUtc,
+        DateTime finUtc,
+        decimal precioSena,
+        decimal precioTotal)
+    {
+        var turno = Crear(
+            lavaderoId, puestoId, clienteId, tipoLavadoId, inicioUtc, finUtc,
+            precioSena, precioTotal, OrigenTurno.Espontanea);
+
+        turno.TransicionarA(EstadoTurno.Confirmado);
+        return turno;
+    }
+
+    /// <summary>
+    /// Crea el turno de una demanda espontánea que se cobra por Mercado Pago
+    /// (CU-07): nace <see cref="EstadoTurno.PendientePago"/> con vencimiento, igual
+    /// que una reserva. El webhook lo confirma y emite el comprobante.
+    ///
+    /// No lleva clave de idempotencia: el índice único parcial excluye los turnos
+    /// sin reserva (ver <see cref="IdempotencyKey"/>).
+    /// </summary>
+    public static Turno CrearEspontaneoConSenaPendiente(
+        Guid lavaderoId,
+        Guid puestoId,
+        Guid clienteId,
+        Guid tipoLavadoId,
+        DateTime inicioUtc,
+        DateTime finUtc,
+        decimal precioSena,
+        decimal precioTotal,
+        DateTime expiraEnUtc)
+    {
+        var turno = Crear(
+            lavaderoId, puestoId, clienteId, tipoLavadoId, inicioUtc, finUtc,
+            precioSena, precioTotal, OrigenTurno.Espontanea);
+
+        turno.ExpiraEn = expiraEnUtc;
+        return turno;
+    }
+
+    /// <summary>
+    /// Crea el turno de una demanda espontánea sin seña: nace directamente en
+    /// <see cref="EstadoTurno.EnCurso"/> y ocupa el puesto de inmediato, sin
+    /// comprobante. Se conserva para el camino histórico (SPECS/slice-03,
+    /// decisiones D1/D9); el alta por HTTP usa las fábricas con cobro.
     /// </summary>
     public static Turno CrearEspontaneo(
         Guid lavaderoId,

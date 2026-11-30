@@ -314,6 +314,48 @@ public sealed class SlotsTest : IClassFixture<ContenedorPostgres>, IDisposable
         Assert.Equal("tipo_lavado_invalido", error!.error);
     }
 
+    [Theory]
+    [InlineData("no-es-un-uuid")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public async Task UnPuestoMalFormadoDevuelve400(string puestoId)
+    {
+        var (lavaderoId, _, tipoLavadoId) = await SembrarAsync();
+        using var api = CrearApi();
+        using var cliente = api.CreateClient();
+
+        var respuesta = await cliente.GetAsync(
+            $"{Url(lavaderoId, Manana, tipoLavadoId)}&puestoId={puestoId}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, respuesta.StatusCode);
+        var error = await respuesta.Content.ReadFromJsonAsync<RespuestaError>();
+        Assert.Equal("puesto_invalido", error!.error);
+    }
+
+    [Fact]
+    public async Task FiltrarPorUnPuestoAjenoDejaLaGrillaSinPuesto()
+    {
+        // La demanda espontánea pide la grilla de un puesto concreto. Un id que
+        // no pertenece al lavadero no debe ofrecer horarios: la grilla queda en
+        // `sin_puesto` en vez de mostrar los de otro puesto.
+        var (lavaderoId, _, tipoLavadoId) = await SembrarAsync();
+        using var api = CrearApi();
+        using var cliente = api.CreateClient();
+
+        var respuesta = await cliente.GetAsync(
+            $"{Url(lavaderoId, Manana, tipoLavadoId)}&puestoId={Guid.NewGuid()}");
+
+        Assert.Equal(HttpStatusCode.OK, respuesta.StatusCode);
+        var grilla = await respuesta.Content.ReadFromJsonAsync<RespuestaGrilla>();
+        Assert.NotNull(grilla);
+        Assert.NotEmpty(grilla!.slots);
+        Assert.All(grilla.slots, slot =>
+        {
+            Assert.False(slot.disponible);
+            Assert.Equal(0, slot.puestosLibres);
+            Assert.Equal("sin_puesto", slot.motivo);
+        });
+    }
+
     [Fact]
     public async Task SinTokenLaGrillaDevuelve401()
     {

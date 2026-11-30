@@ -14,13 +14,14 @@ public sealed class GeneradorComprobanteTest
     private readonly GeneradorComprobante _generador = new();
 
     [Fact]
-    public void GenerarToken_ProduceTokensDistintosYDeAltaEntropia()
+    public void GenerarToken_ProduceTokensDistintosYDeCuarentaBits()
     {
-        // 256 bits CSPRNG en base64url: 43 caracteres sin relleno.
+        // 5 bytes (40 bits) en base64url: 7 caracteres sin relleno. Es
+        // exactamente lo que codifican los 8 caracteres del código de respaldo.
         var tokens = Enumerable.Range(0, 200).Select(_ => _generador.GenerarToken()).ToArray();
 
         Assert.Equal(tokens.Length, tokens.Distinct().Count());
-        Assert.All(tokens, t => Assert.Equal(43, t.Length));
+        Assert.All(tokens, t => Assert.Equal(7, t.Length));
         Assert.All(tokens, t => Assert.Matches("^[A-Za-z0-9_-]+$", t));
     }
 
@@ -54,8 +55,10 @@ public sealed class GeneradorComprobanteTest
 
         var codigo = _generador.ConstruirCodigoRespaldo(token);
 
-        // Crockford excluye I, L, O y U; bloques de 4 separados por guiones.
-        Assert.Matches("^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4})*$", codigo);
+        // Ocho caracteres útiles: dos bloques de 4 separados por un guion.
+        // Crockford excluye I, L, O y U.
+        Assert.Matches("^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$", codigo);
+        Assert.Equal(8, codigo.Replace("-", string.Empty).Length);
     }
 
     [Fact]

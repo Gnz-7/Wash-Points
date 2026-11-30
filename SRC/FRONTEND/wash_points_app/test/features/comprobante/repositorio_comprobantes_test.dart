@@ -9,7 +9,7 @@ void main() {
     final api = ClienteApiFalso(
       respuestaGet: <String, dynamic>{
         'qr': 'washpoints://comprobante/token-abc',
-        'codigo': 'WPK-7Q4M-2XB9',
+        'codigo': '7Q4M-2XB9',
         'expiraEn': '2026-11-01T18:30:00Z',
       },
     );
@@ -19,7 +19,7 @@ void main() {
 
     expect(api.llamadasGet.single.ruta, '/api/turnos/turno-1/comprobante');
     expect(comprobante.qr, 'washpoints://comprobante/token-abc');
-    expect(comprobante.codigo, 'WPK-7Q4M-2XB9');
+    expect(comprobante.codigo, '7Q4M-2XB9');
     expect(comprobante.expiraEn, DateTime.utc(2026, 11, 1, 18, 30));
   });
 

@@ -1,12 +1,19 @@
+import 'package:wash_points_app/features/panel/domain/cobro_sena.dart';
 import 'package:wash_points_app/features/panel/domain/estado_turno_agenda.dart';
 import 'package:wash_points_app/features/panel/domain/repositorio_agenda.dart';
 import 'package:wash_points_app/features/panel/domain/turno_agenda.dart';
+import 'package:wash_points_app/features/panel/domain/turno_espontaneo.dart';
 
 /// Repositorio de agenda en memoria para los tests del panel.
 ///
 /// Devuelve los turnos cargados, permite forzar el fallo de cada operación por
 /// separado y registra las consultas: los tests de filtros y de polling
 /// necesitan saber **qué** se pidió y **cuántas veces** (CA-S10.7, CA-S10.8).
+///
+/// Desde la seña espontánea (slice-20, D-20.4) el alta devuelve el turno con su
+/// comprobante y el sondeo consulta el estado del pago: el doble expone ambos
+/// para que los tests del diálogo puedan recorrer el cobro con Mercado Pago sin
+/// abrir un socket.
 class RepositorioAgendaFalso implements RepositorioAgenda {
   RepositorioAgendaFalso({
     List<TurnoAgenda>? turnos,
@@ -14,6 +21,10 @@ class RepositorioAgendaFalso implements RepositorioAgenda {
     this.errorAlAccion,
     this.errorAlRegistrarEspontanea,
     this.estadoDevuelto,
+    this.espontaneaDevuelta,
+    this.estadoSondeo,
+    this.comprobanteDevuelto,
+    this.errorAlConsultarEstado,
   }) : turnos = turnos ?? <TurnoAgenda>[];
 
   final List<TurnoAgenda> turnos;
@@ -25,8 +36,25 @@ class RepositorioAgendaFalso implements RepositorioAgenda {
   /// que corresponde a cada transición.
   final EstadoTurnoAgenda? estadoDevuelto;
 
+  /// Turno que devuelve el alta espontánea. Si es nulo se arma uno confirmado
+  /// con comprobante, que es el camino de efectivo.
+  final TurnoEspontaneo? espontaneaDevuelta;
+
+  /// Estado que devuelve el sondeo (`GET /api/turnos/{id}`). Si es nulo, el
+  /// turno aparece confirmado.
+  EstadoTurnoAgenda? estadoSondeo;
+
+  /// Comprobante emitido que devuelve el repositorio; nulo representa el 404
+  /// que ocurre mientras el pago no se acreditó.
+  ComprobanteEspontaneo? comprobanteDevuelto;
+
+  /// Falla del sondeo (red caída, por ejemplo).
+  Object? errorAlConsultarEstado;
+
   int listadas = 0;
   int espontaneas = 0;
+  int sondeos = 0;
+  int comprobantesPedidos = 0;
 
   final List<({DateTime fecha, String? puestoId, EstadoTurnoAgenda? estado})>
       consultas =
@@ -34,9 +62,21 @@ class RepositorioAgendaFalso implements RepositorioAgenda {
 
   final List<String> acciones = <String>[];
 
-  final List<({String puestoId, String tipoLavadoId, DateTime inicio})>
-      espontaneasPedidas =
-      <({String puestoId, String tipoLavadoId, DateTime inicio})>[];
+  final List<
+      ({
+        String puestoId,
+        String tipoLavadoId,
+        DateTime inicio,
+        CobroSena cobro,
+      })> espontaneasPedidas =
+      <({
+        String puestoId,
+        String tipoLavadoId,
+        DateTime inicio,
+        CobroSena cobro,
+      })>[];
+
+  final List<String> estadosConsultados = <String>[];
 
   @override
   Future<List<TurnoAgenda>> listar(
@@ -68,22 +108,53 @@ class RepositorioAgendaFalso implements RepositorioAgenda {
       _accion('no-presentado', turnoId, EstadoTurnoAgenda.noPresentado);
 
   @override
-  Future<void> registrarEspontanea(
+  Future<TurnoEspontaneo> registrarEspontanea(
     String lavaderoId, {
     required String puestoId,
     required String tipoLavadoId,
     required DateTime inicio,
+    CobroSena cobro = CobroSena.efectivo,
   }) async {
     espontaneas++;
     espontaneasPedidas.add((
       puestoId: puestoId,
       tipoLavadoId: tipoLavadoId,
       inicio: inicio,
+      cobro: cobro,
     ));
 
     if (errorAlRegistrarEspontanea != null) {
       throw errorAlRegistrarEspontanea!;
     }
+
+    return espontaneaDevuelta ??
+        TurnoEspontaneo(
+          id: 'turno-espontaneo',
+          estado: EstadoTurnoAgenda.confirmado,
+          precioSena: 1000,
+          qr: comprobanteDevuelto?.qr,
+          codigo: comprobanteDevuelto?.codigo,
+          comprobanteExpiraEn: comprobanteDevuelto?.expiraEn,
+        );
+  }
+
+  @override
+  Future<EstadoTurnoAgenda> estadoTurno(String turnoId) async {
+    sondeos++;
+    estadosConsultados.add(turnoId);
+
+    if (errorAlConsultarEstado != null) {
+      throw errorAlConsultarEstado!;
+    }
+
+    return estadoSondeo ?? EstadoTurnoAgenda.confirmado;
+  }
+
+  @override
+  Future<ComprobanteEspontaneo?> comprobante(String turnoId) async {
+    comprobantesPedidos++;
+
+    return comprobanteDevuelto;
   }
 
   Future<EstadoTurnoAgenda> _accion(

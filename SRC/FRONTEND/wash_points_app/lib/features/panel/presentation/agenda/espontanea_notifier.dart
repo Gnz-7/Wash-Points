@@ -2,106 +2,267 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errores/api_exception.dart';
+import '../../../reserva/domain/grilla_slots.dart';
+import '../../../reserva/presentation/reserva_notifier.dart';
+import '../../domain/cobro_sena.dart';
+import '../../domain/turno_espontaneo.dart';
 import '../lavadero_actual.dart';
 import 'agenda_notifier.dart';
 
-/// Selección y resultado del registro de demanda espontánea (CU-07).
+/// Estado del diálogo de demanda espontánea (CU-07).
 ///
-/// La selección vive acá y no en el diálogo para que un conflicto del servidor
-/// no la borre: el dueño elige otro horario y reintenta (CA-S10.10).
+/// Desde el slice de la seña espontánea arrastra el resultado del alta: el
+/// turno, su comprobante y el link de pago cuando el cobro va por Mercado Pago.
+/// También guarda la grilla de horarios del puesto y el tipo elegidos: el
+/// operario toca un horario real, no escribe texto libre.
 @immutable
 class EstadoEspontanea {
   const EstadoEspontanea({
     this.puestoId,
     this.tipoLavadoId,
     this.inicio,
+    this.cobro = CobroSena.efectivo,
     this.guardando = false,
+    this.verificando = false,
+    this.cargandoHorarios = false,
+    this.horarios = const <SlotDisponible>[],
+    this.errorHorarios,
     this.errorAccion,
     this.detalleAccion,
-    this.registrado = false,
+    this.turno,
+    this.qr,
+    this.codigo,
+    this.comprobanteExpiraEn,
   });
 
   final String? puestoId;
   final String? tipoLavadoId;
   final DateTime? inicio;
+  final CobroSena cobro;
   final bool guardando;
 
-  /// Mensaje en español para el usuario.
-  final String? errorAccion;
+  /// Sondeo del pago en curso: evita dos consultas simultáneas.
+  final bool verificando;
 
-  /// Detalle del backend (p. ej. el horario que acaba de ocuparse).
+  /// La grilla de horarios se está pidiendo al servidor.
+  final bool cargandoHorarios;
+
+  /// Horarios realmente disponibles para el puesto, el tipo y la fecha.
+  ///
+  /// Sólo se guardan los `disponible`: un horario ocupado no se ofrece como
+  /// chip y el servidor revalida igual al registrar (409 si se ocupó antes).
+  final List<SlotDisponible> horarios;
+
+  /// Fallo al traer la grilla (red caída, lavadero cerrado, etc.).
+  final String? errorHorarios;
+
+  final String? errorAccion;
   final String? detalleAccion;
 
-  /// El servidor confirmó el alta; el diálogo lo usa para cerrarse.
-  final bool registrado;
+  /// Resultado del alta: null mientras no se registró nada.
+  final TurnoEspontaneo? turno;
+
+  /// Comprobante emitido (efectivo: en el alta; MP: al acreditarse el pago).
+  final String? qr;
+  final String? codigo;
+  final DateTime? comprobanteExpiraEn;
 
   bool get completo =>
       puestoId != null && tipoLavadoId != null && inicio != null;
 
+  /// Hay selección suficiente para pedir la grilla de horarios.
+  bool get puedeConsultarHorarios =>
+      puestoId != null && tipoLavadoId != null;
+
+  /// El turno se creó y todavía espera el pago: hay que mostrar el QR de MP.
+  bool get esperandoPago => turno?.esperaPago ?? false;
+
+  /// El turno se creó y ya tiene comprobante para mostrarle al cliente.
+  bool get listo => turno != null && !esperandoPago;
+
   EstadoEspontanea copia({
-    String? puestoId,
-    String? tipoLavadoId,
-    DateTime? inicio,
+    Object? puestoId = _sinCambio,
+    Object? tipoLavadoId = _sinCambio,
+    Object? inicio = _sinCambio,
+    CobroSena? cobro,
     bool? guardando,
-    String? errorAccion,
-    String? detalleAccion,
-    bool? registrado,
-  }) =>
-      EstadoEspontanea(
-        puestoId: puestoId ?? this.puestoId,
-        tipoLavadoId: tipoLavadoId ?? this.tipoLavadoId,
-        inicio: inicio ?? this.inicio,
-        guardando: guardando ?? this.guardando,
-        errorAccion: errorAccion,
-        detalleAccion: detalleAccion,
-        registrado: registrado ?? this.registrado,
-      );
+    bool? verificando,
+    bool? cargandoHorarios,
+    Object? horarios = _sinCambio,
+    Object? errorHorarios = _sinCambio,
+    Object? errorAccion = _sinCambio,
+    Object? detalleAccion = _sinCambio,
+    Object? turno = _sinCambio,
+    Object? qr = _sinCambio,
+    Object? codigo = _sinCambio,
+    Object? comprobanteExpiraEn = _sinCambio,
+  }) => EstadoEspontanea(
+    puestoId: _leer<String>(puestoId, this.puestoId),
+    tipoLavadoId: _leer<String>(tipoLavadoId, this.tipoLavadoId),
+    inicio: _leer<DateTime>(inicio, this.inicio),
+    cobro: cobro ?? this.cobro,
+    guardando: guardando ?? this.guardando,
+    verificando: verificando ?? this.verificando,
+    cargandoHorarios: cargandoHorarios ?? this.cargandoHorarios,
+    horarios:
+        _leer<List<SlotDisponible>>(horarios, this.horarios) ??
+        const <SlotDisponible>[],
+    errorHorarios: _leer<String>(errorHorarios, this.errorHorarios),
+    errorAccion: _leer<String>(errorAccion, this.errorAccion),
+    detalleAccion: _leer<String>(detalleAccion, this.detalleAccion),
+    turno: _leer<TurnoEspontaneo>(turno, this.turno),
+    qr: _leer<String>(qr, this.qr),
+    codigo: _leer<String>(codigo, this.codigo),
+    comprobanteExpiraEn: _leer<DateTime>(
+      comprobanteExpiraEn,
+      this.comprobanteExpiraEn,
+    ),
+  );
 }
 
-/// Registro de demanda espontánea: elegir, registrar y reintentar.
+/// Centinela para distinguir «no cambia» de «se limpia a null».
+const Object _sinCambio = Object();
+
+T? _leer<T extends Object>(Object? valor, T? actual) =>
+    identical(valor, _sinCambio) ? actual : valor as T?;
+
 class EspontaneaNotifier extends Notifier<EstadoEspontanea> {
   @override
   EstadoEspontanea build() => const EstadoEspontanea();
 
-  void seleccionarPuesto(String puestoId) =>
-      state = state.copia(puestoId: puestoId);
+  void seleccionarPuesto(String puestoId) => state = state.copia(
+    puestoId: puestoId,
+    // Cambiar de puesto invalida la grilla y el horario ya elegido: el
+    // diálogo vuelve a pedir los horarios de ese puesto.
+    inicio: null,
+    horarios: const <SlotDisponible>[],
+    errorHorarios: null,
+    errorAccion: null,
+    detalleAccion: null,
+  );
 
-  void seleccionarTipo(String tipoLavadoId) =>
-      state = state.copia(tipoLavadoId: tipoLavadoId);
+  void seleccionarTipo(String tipoLavadoId) => state = state.copia(
+    tipoLavadoId: tipoLavadoId,
+    // La duración y la compatibilidad cambian con el servicio: la grilla
+    // anterior ya no sirve.
+    inicio: null,
+    horarios: const <SlotDisponible>[],
+    errorHorarios: null,
+    errorAccion: null,
+    detalleAccion: null,
+  );
 
-  void cambiarInicio(DateTime inicio) => state = state.copia(inicio: inicio);
+  void seleccionarCobro(CobroSena cobro) =>
+      state = state.copia(cobro: cobro, errorAccion: null, detalleAccion: null);
 
-  /// Deja el formulario como recién abierto (una selección vieja no aplica).
+  void cambiarInicio(DateTime inicio) =>
+      state = state.copia(inicio: inicio, errorAccion: null, detalleAccion: null);
+
+  /// Vuelve al formulario limpio (incluye el comprobante ya mostrado).
   void reiniciar() => state = const EstadoEspontanea();
 
-  /// Devuelve `true` solo si el servidor aceptó el alta.
+  /// Pide al servidor los horarios disponibles para la fecha de la agenda, el
+  /// puesto y el tipo de lavado elegidos (D-17.12: el cliente no calcula).
+  ///
+  /// Sólo publica los `disponible`. Si la grilla falla se conserva la selección
+  /// previa y se muestra el mensaje; si el horario elegido dejó de estar libre,
+  /// se limpia para que el operario elija otro.
+  Future<void> cargarHorarios({
+    required String lavaderoId,
+    required DateTime fecha,
+  }) async {
+    final actual = state;
+    final tipoLavadoId = actual.tipoLavadoId;
+
+    if (tipoLavadoId == null) {
+      state = actual.copia(
+        cargandoHorarios: false,
+        horarios: const <SlotDisponible>[],
+        errorHorarios: null,
+      );
+      return;
+    }
+
+    state = actual.copia(cargandoHorarios: true, errorHorarios: null);
+
+    try {
+      final grilla = await ref
+          .read(repositorioReservasProvider)
+          .obtenerSlots(
+            lavaderoId: lavaderoId,
+            fecha: fecha,
+            tipoLavadoId: tipoLavadoId,
+            puestoId: actual.puestoId,
+          );
+
+      final disponibles = grilla.slots
+          .where((slot) => slot.disponible)
+          .toList(growable: false);
+
+      // El horario ya elegido puede haber dejado de estar libre entre consulta
+      // y consulta: se limpia para no registrar un turno que el servidor va a
+      // rechazar con 409.
+      final inicioVigente = actual.inicio != null &&
+          disponibles.any((slot) => slot.inicioEn(fecha) == actual.inicio);
+
+      state = state.copia(
+        cargandoHorarios: false,
+        horarios: disponibles,
+        inicio: inicioVigente ? actual.inicio : null,
+        errorHorarios: null,
+      );
+    } on ApiException catch (error) {
+      state = state.copia(
+        cargandoHorarios: false,
+        horarios: const <SlotDisponible>[],
+        errorHorarios: error.mensaje,
+      );
+    }
+  }
+
+  /// Registra el turno. Devuelve `true` sólo si el servidor lo creó.
+  ///
+  /// Con efectivo el turno ya viene `confirmado` y con comprobante; con
+  /// Mercado Pago queda `pendiente_pago` y el diálogo sondea
+  /// [verificarSena] hasta que el webhook lo confirme.
   Future<bool> registrar() async {
     final actual = state;
 
     if (!actual.completo) {
       state = actual.copia(
-        errorAccion: 'Elegí el puesto, el tipo de lavado y la hora de inicio.',
+        errorAccion: 'Elegí el puesto, el tipo de lavado y un horario libre.',
       );
-
       return false;
     }
 
-    state = actual.copia(guardando: true);
+    state = actual.copia(
+      guardando: true,
+      errorAccion: null,
+      detalleAccion: null,
+    );
 
     try {
-      await ref.read(repositorioAgendaProvider).registrarEspontanea(
+      final turno = await ref
+          .read(repositorioAgendaProvider)
+          .registrarEspontanea(
             ref.read(lavaderoActualProvider),
             puestoId: actual.puestoId!,
             tipoLavadoId: actual.tipoLavadoId!,
             inicio: actual.inicio!,
+            cobro: actual.cobro,
           );
 
-      state = state.copia(guardando: false, registrado: true);
+      final conComprobante = await _conComprobante(turno);
 
-      // El turno espontáneo ya existe en el servidor: la agenda se recarga
-      // para que aparezca con origen `espontanea` (RB-2).
+      state = state.copia(
+        guardando: false,
+        turno: conComprobante,
+        qr: conComprobante.qr,
+        codigo: conComprobante.codigo,
+        comprobanteExpiraEn: conComprobante.comprobanteExpiraEn,
+      );
+
       await ref.read(agendaProvider.notifier).refrescar();
-
       return true;
     } on ApiException catch (error) {
       state = state.copia(
@@ -109,13 +270,89 @@ class EspontaneaNotifier extends Notifier<EstadoEspontanea> {
         errorAccion: error.mensaje,
         detalleAccion: error.detalle,
       );
-
       return false;
     }
   }
+
+  /// Una consulta del sondeo: trae el estado y, si ya se acreditó, el
+  /// comprobante. Los fallos no borran lo que ya se está mostrando.
+  Future<void> verificarSena() async {
+    final turno = state.turno;
+    if (turno == null || state.verificando) {
+      return;
+    }
+
+    state = state.copia(verificando: true);
+
+    try {
+      final estado = await ref
+          .read(repositorioAgendaProvider)
+          .estadoTurno(turno.id);
+      final actualizado = turno.copia(estado: estado);
+      final conComprobante = await _conComprobante(actualizado, previo: state);
+
+      state = state.copia(
+        verificando: false,
+        turno: conComprobante,
+        qr: conComprobante.qr,
+        codigo: conComprobante.codigo,
+        comprobanteExpiraEn: conComprobante.comprobanteExpiraEn,
+      );
+
+      if (!conComprobante.esperaPago) {
+        await ref.read(agendaProvider.notifier).refrescar();
+      }
+    } on ApiException {
+      state = state.copia(verificando: false);
+    }
+  }
+
+  /// Completa el comprobante cuando el turno ya no espera pago y el alta no
+  /// lo trajo (Mercado Pago: lo emite el webhook).
+  Future<TurnoEspontaneo> _conComprobante(
+    TurnoEspontaneo turno, {
+    EstadoEspontanea? previo,
+  }) async {
+    if (turno.esperaPago) {
+      return turno;
+    }
+
+    final qr = turno.qr ?? previo?.qr;
+    final codigo = turno.codigo ?? previo?.codigo;
+    if (qr != null && qr.isNotEmpty) {
+      return qr == turno.qr ? turno : _conTurno(turno, qr, codigo);
+    }
+
+    try {
+      final comprobante = await ref
+          .read(repositorioAgendaProvider)
+          .comprobante(turno.id);
+      if (comprobante == null) {
+        return turno;
+      }
+
+      return _conTurno(turno, comprobante.qr, comprobante.codigo);
+    } on ApiException {
+      // El comprobante todavía no está: se reintenta en el próximo sondeo.
+      return turno;
+    }
+  }
+
+  TurnoEspontaneo _conTurno(
+    TurnoEspontaneo turno,
+    String qr,
+    String? codigo,
+  ) => TurnoEspontaneo(
+    id: turno.id,
+    estado: turno.estado,
+    precioSena: turno.precioSena,
+    initPoint: turno.initPoint,
+    qr: qr,
+    codigo: codigo,
+    comprobanteExpiraEn: turno.comprobanteExpiraEn,
+  );
 }
 
-final espontaneaProvider =
-    NotifierProvider<EspontaneaNotifier, EstadoEspontanea>(
+final espontaneaProvider = NotifierProvider<EspontaneaNotifier, EstadoEspontanea>(
   EspontaneaNotifier.new,
 );

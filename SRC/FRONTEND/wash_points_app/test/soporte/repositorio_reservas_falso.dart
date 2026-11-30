@@ -101,8 +101,16 @@ class RepositorioReservasFalso implements RepositorioReservas {
   Object? errorVerificar;
 
   final List<String> catalogosPedidos = <String>[];
-  final List<({String lavaderoId, DateTime fecha, String tipoLavadoId})>
-  slotsPedidos = <({String lavaderoId, DateTime fecha, String tipoLavadoId})>[];
+  final List<
+    ({String lavaderoId, DateTime fecha, String tipoLavadoId, String? puestoId})
+  >
+  slotsPedidos =
+      <({
+        String lavaderoId,
+        DateTime fecha,
+        String tipoLavadoId,
+        String? puestoId,
+      })>[];
   final List<
     ({
       String lavaderoId,
@@ -139,11 +147,13 @@ class RepositorioReservasFalso implements RepositorioReservas {
     required String lavaderoId,
     required DateTime fecha,
     required String tipoLavadoId,
+    String? puestoId,
   }) async {
     slotsPedidos.add((
       lavaderoId: lavaderoId,
       fecha: fecha,
       tipoLavadoId: tipoLavadoId,
+      puestoId: puestoId,
     ));
 
     if (errorSlots != null) {

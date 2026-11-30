@@ -1,16 +1,39 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../reserva/domain/catalogo_lavadero.dart';
 import '../../../reserva/presentation/reserva_notifier.dart';
+import '../../domain/cobro_sena.dart';
+import '../../domain/estado_turno_agenda.dart';
 import '../lavadero_actual.dart';
 import 'agenda_notifier.dart';
 import 'espontanea_notifier.dart';
 
-/// Diálogo de registro de demanda espontánea (CU-07, D-10.2).
+/// Intervalo del sondeo que espera la acreditación de la seña por Mercado Pago
+/// (slice-22). Es un provider para que los tests lo bajen a cero y no dejen
+/// temporizadores pendientes.
+final sondeoEspontaneaProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 3),
+);
+
+/// Tope de sondeos: el turno pendiente expira a los 5 minutos
+/// (`Pagos:TtlReservaMinutos`), así que no tiene sentido seguir consultando.
+const int _maxSondeos = 100;
+
+/// Alta de demanda espontánea con cobro de seña (CU-07, slice-22).
 ///
-/// Es una acción dentro de la agenda, no una pestaña: el dueño registra al
-/// cliente que acaba de llegar sobre el mismo día que está mirando.
+/// Dos caminos, ambos dejan comprobante:
+/// - **Efectivo:** el servidor crea el turno `confirmado`, emite el comprobante
+///   y lo devuelve en el alta; el diálogo lo muestra para que se lo fotografíe.
+/// - **Mercado Pago:** el turno nace `pendiente_pago` con una preferencia; el
+///   diálogo pinta el QR del checkout y sondea `GET /api/turnos/{id}` hasta que
+///   el webhook lo confirma (y emite el comprobante), que se pasa a mostrar.
+///
+/// El diálogo **no se cierra solo**: el operario decide cuándo terminar con
+/// «Listo» (CA-S22.4).
 class DialogoEspontanea extends ConsumerStatefulWidget {
   const DialogoEspontanea({super.key});
 
@@ -19,14 +42,12 @@ class DialogoEspontanea extends ConsumerStatefulWidget {
 }
 
 class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
-  final TextEditingController _hora = TextEditingController();
-  String? _errorHora;
+  Timer? _sondeo;
+  int _sondeos = 0;
 
   @override
   void initState() {
     super.initState();
-
-    // Abrir el diálogo es empezar de cero: no arrastra la selección anterior.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         ref.read(espontaneaProvider.notifier).reiniciar();
@@ -36,8 +57,58 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
 
   @override
   void dispose() {
-    _hora.dispose();
+    _sondeo?.cancel();
     super.dispose();
+  }
+
+  /// Pide los horarios libres del puesto, el tipo y la fecha de la agenda.
+  ///
+  /// El servidor es la única fuente de la grilla (/slots con `puestoId`): el
+  /// diálogo no calcula disponibilidad ni horarios (RB-2, D-17.12).
+  Future<void> _cargarHorarios() async {
+    final estado = ref.read(espontaneaProvider);
+    if (!estado.puedeConsultarHorarios) {
+      return;
+    }
+
+    await ref.read(espontaneaProvider.notifier).cargarHorarios(
+      lavaderoId: ref.read(lavaderoActualProvider),
+      fecha: ref.read(filtrosAgendaProvider).fecha,
+    );
+  }
+
+  void _detenerSondeo() {
+    _sondeo?.cancel();
+    _sondeo = null;
+    _sondeos = 0;
+  }
+
+  /// Arranca o corta el sondeo según haya un turno esperando pago.
+  void _sincronizarSondeo(bool esperandoPago) {
+    if (!esperandoPago) {
+      _detenerSondeo();
+      return;
+    }
+
+    if (_sondeo != null) {
+      return;
+    }
+
+    final intervalo = ref.read(sondeoEspontaneaProvider);
+    _sondeo = Timer.periodic(intervalo, (_) {
+      if (!mounted) {
+        _detenerSondeo();
+        return;
+      }
+
+      _sondeos++;
+      if (_sondeos > _maxSondeos) {
+        _detenerSondeo();
+        return;
+      }
+
+      unawaited(ref.read(espontaneaProvider.notifier).verificarSena());
+    });
   }
 
   @override
@@ -46,47 +117,124 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
     final catalogo = ref.watch(catalogoProvider(lavaderoId));
     final estado = ref.watch(espontaneaProvider);
 
-    ref.listen(espontaneaProvider.select((valor) => valor.registrado),
-        (_, registrado) {
-      if (registrado && mounted) {
-        Navigator.of(context).pop();
-      }
-    });
+    ref.listen(
+      espontaneaProvider.select((valor) => valor.esperandoPago),
+      (_, esperandoPago) => _sincronizarSondeo(esperandoPago),
+    );
+
+    final registrado = estado.turno != null;
 
     return AlertDialog(
-      title: const Text('Registrar demanda espontánea'),
+      title: Text(
+        registrado ? 'Turno registrado' : 'Registrar demanda espontánea',
+      ),
       content: SizedBox(
         width: 360,
         child: SingleChildScrollView(
-          child: catalogo.when(
-            data: (datos) => _formulario(datos.puestos, datos.tipos, estado),
-            loading: () => const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: CircularProgressIndicator(
-                  key: ValueKey('estado_cargando'),
+          child: registrado
+              ? _resultado(estado)
+              : catalogo.when(
+                  data: (datos) => _formulario(
+                    datos.puestos,
+                    datos.tipos,
+                    estado,
+                  ),
+                  loading: () => const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: CircularProgressIndicator(
+                        key: ValueKey('estado_cargando'),
+                      ),
+                    ),
+                  ),
+                  error: (_, _) => const Text(
+                    'No pudimos cargar los puestos y los tipos de lavado.',
+                    key: ValueKey('mensaje_error'),
+                  ),
                 ),
-              ),
-            ),
-            error: (_, _) => const Text(
-              'No pudimos cargar los puestos y los tipos de lavado.',
-              key: ValueKey('mensaje_error'),
-            ),
-          ),
         ),
       ),
       actions: <Widget>[
-        TextButton(
-          onPressed: estado.guardando
-              ? null
-              : () => Navigator.of(context).pop(),
-          child: const Text('Cancelar'),
+        if (!registrado)
+          TextButton(
+            onPressed: estado.guardando ? null : () => Navigator.of(context).pop(),
+            child: const Text('Cancelar'),
+          ),
+        if (registrado)
+          FilledButton(
+            key: const ValueKey('boton_cerrar_espontanea'),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Listo'),
+          )
+        else
+          FilledButton(
+            key: const ValueKey('boton_confirmar_espontanea'),
+            onPressed: estado.guardando ? null : _confirmar,
+            child: Text(estado.guardando ? 'Registrando…' : 'Registrar'),
+          ),
+      ],
+    );
+  }
+
+  /// Grilla de horarios libres. Se comporta como los demás chips del diálogo:
+  /// el operario toca una hora real, nunca la escribe.
+  Widget _horarios(EstadoEspontanea estado) {
+    final fecha = ref.read(filtrosAgendaProvider).fecha;
+    final estilo = Theme.of(context).textTheme.bodySmall;
+
+    if (!estado.puedeConsultarHorarios) {
+      return Text(
+        'Elegí el puesto y el tipo de lavado para ver los horarios libres.',
+        key: const ValueKey('horarios_pendientes'),
+        style: estilo,
+      );
+    }
+
+    if (estado.cargandoHorarios) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 12),
+        child: Center(
+          child: SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(
+              key: ValueKey('cargando_horarios'),
+              strokeWidth: 2.5,
+            ),
+          ),
         ),
-        FilledButton(
-          key: const ValueKey('boton_confirmar_espontanea'),
-          onPressed: estado.guardando ? null : _confirmar,
-          child: Text(estado.guardando ? 'Registrando…' : 'Registrar'),
-        ),
+      );
+    }
+
+    if (estado.errorHorarios != null) {
+      return Text(
+        estado.errorHorarios!,
+        key: const ValueKey('error_horarios'),
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
+      );
+    }
+
+    if (estado.horarios.isEmpty) {
+      return Text(
+        'No hay horarios libres para ese puesto y servicio en esta fecha.',
+        key: const ValueKey('sin_horarios'),
+        style: estilo,
+      );
+    }
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: <Widget>[
+        for (final slot in estado.horarios)
+          ChoiceChip(
+            key: ValueKey('opcion_horario_${slot.inicio}'),
+            label: Text(slot.inicio),
+            selected: estado.inicio == slot.inicioEn(fecha),
+            onSelected: (_) => ref
+                .read(espontaneaProvider.notifier)
+                .cambiarInicio(slot.inicioEn(fecha)),
+          ),
       ],
     );
   }
@@ -97,6 +245,8 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
     EstadoEspontanea estado,
   ) {
     final colorError = Theme.of(context).colorScheme.error;
+    final tipo = _tipoElegido(tipos, estado.tipoLavadoId);
+    final cobraSena = (tipo?.precioSena ?? 0) > 0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -113,9 +263,12 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
                 key: ValueKey('opcion_puesto_${puesto.id}'),
                 label: Text(puesto.nombre),
                 selected: estado.puestoId == puesto.id,
-                onSelected: (_) => ref
-                    .read(espontaneaProvider.notifier)
-                    .seleccionarPuesto(puesto.id),
+                onSelected: (_) {
+                  ref
+                      .read(espontaneaProvider.notifier)
+                      .seleccionarPuesto(puesto.id);
+                  unawaited(_cargarHorarios());
+                },
               ),
           ],
         ),
@@ -126,33 +279,55 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
           spacing: 8,
           runSpacing: 8,
           children: <Widget>[
-            for (final tipo in tipos)
+            for (final cada in tipos)
               ChoiceChip(
-                key: ValueKey('opcion_tipo_${tipo.id}'),
-                label: Text(tipo.nombre),
-                selected: estado.tipoLavadoId == tipo.id,
-                onSelected: (_) => ref
-                    .read(espontaneaProvider.notifier)
-                    .seleccionarTipo(tipo.id),
+                key: ValueKey('opcion_tipo_${cada.id}'),
+                label: Text(cada.nombre),
+                selected: estado.tipoLavadoId == cada.id,
+                onSelected: (_) {
+                  ref
+                      .read(espontaneaProvider.notifier)
+                      .seleccionarTipo(cada.id);
+                  unawaited(_cargarHorarios());
+                },
               ),
           ],
         ),
         const SizedBox(height: 16),
-        TextField(
-          key: const ValueKey('campo_inicio'),
-          controller: _hora,
-          decoration: const InputDecoration(
-            labelText: 'Hora de inicio (HH:mm)',
+        Text('Horario', style: Theme.of(context).textTheme.labelLarge),
+        const SizedBox(height: 8),
+        _horarios(estado),
+        if (cobraSena) ...<Widget>[
+          const SizedBox(height: 16),
+          Text('Cobro de la seña', style: Theme.of(context).textTheme.labelLarge),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              for (final cobro in CobroSena.values)
+                ChoiceChip(
+                  key: ValueKey('opcion_cobro_${cobro.codigo}'),
+                  label: Text(cobro.etiqueta),
+                  selected: estado.cobro == cobro,
+                  onSelected: (_) =>
+                      ref.read(espontaneaProvider.notifier).seleccionarCobro(
+                        cobro,
+                      ),
+                ),
+            ],
           ),
-        ),
-        if (_errorHora != null) ...[
           const SizedBox(height: 8),
           Text(
-            _errorHora!,
-            key: const ValueKey('mensaje_error'),
-            style: TextStyle(color: colorError),
+            estado.cobro == CobroSena.mercadopago
+                ? 'Se cobra la seña por Mercado Pago: el turno queda pendiente '
+                      'hasta que se acredite el pago.'
+                : 'Se registra la seña recibida en efectivo.',
+            key: const ValueKey('detalle_cobro'),
+            style: Theme.of(context).textTheme.bodySmall,
           ),
-        ] else if (estado.errorAccion != null) ...[
+        ],
+        if (estado.errorAccion != null) ...<Widget>[
           const SizedBox(height: 8),
           Text(
             estado.errorAccion!,
@@ -170,42 +345,127 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
     );
   }
 
-  Future<void> _confirmar() async {
-    final hora = _parsearHora(_hora.text);
+  /// Resultado del alta: QR de pago (si espera Mercado Pago) o el comprobante
+  /// ya emitido, más el código alfanumérico de respaldo.
+  Widget _resultado(EstadoEspontanea estado) {
+    final turno = estado.turno!;
+    final estilo = Theme.of(context).textTheme.bodySmall;
+    final esperando = estado.esperandoPago;
 
-    if (hora == null) {
-      setState(() => _errorHora = 'Ingresá la hora en formato HH:mm.');
-
-      return;
-    }
-
-    setState(() => _errorHora = null);
-
-    final fecha = ref.read(filtrosAgendaProvider).fecha;
-    final notifier = ref.read(espontaneaProvider.notifier);
-    notifier.cambiarInicio(
-      DateTime(fecha.year, fecha.month, fecha.day, hora.hour, hora.minute),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (esperando) ...<Widget>[
+          Text(
+            'Escaneá este QR para pagar la seña',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: 8),
+          Center(
+            child: _qrBlanco(
+              clave: const ValueKey('qr_pago_sena'),
+              datos: turno.initPoint ?? turno.id,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Seña: ${_importe(turno.precioSena)}',
+            style: estilo,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Esperando la acreditación del pago…',
+            key: const ValueKey('estado_sena_pendiente'),
+            style: estilo,
+          ),
+        ] else if (estado.qr != null) ...<Widget>[
+          Text(
+            'Comprobante del turno',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: 8),
+          Center(
+            child: _qrBlanco(
+              clave: const ValueKey('qr_comprobante'),
+              datos: estado.qr!,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text('Código de respaldo', style: estilo),
+          SelectableText(
+            estado.codigo ?? '',
+            key: const ValueKey('codigo_comprobante'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Mostralo al cliente: es el comprobante que se valida al arribo.',
+            style: estilo,
+          ),
+        ] else ...<Widget>[
+          Text(
+            'El turno quedó registrado, pero no pudimos obtener el '
+            'comprobante. Revisá la agenda en unos segundos.',
+            key: const ValueKey('comprobante_no_disponible'),
+            style: estilo,
+          ),
+        ],
+        if (turno.estado == EstadoTurnoAgenda.cancelado ||
+            turno.estado == EstadoTurnoAgenda.expirado) ...<Widget>[
+          const SizedBox(height: 8),
+          Text(
+            'La seña no se acreditó y el turno venció. Registralo otra vez.',
+            key: const ValueKey('sena_no_acreditada'),
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
+      ],
     );
-
-    await notifier.registrar();
   }
+
+  Future<void> _confirmar() async {
+    final notifier = ref.read(espontaneaProvider.notifier);
+
+    // Sin horario elegido, `registrar()` publica el mensaje de validación y no
+    // llama al servidor.
+    await notifier.registrar();
+    if (mounted) {
+      _sincronizarSondeo(ref.read(espontaneaProvider).esperandoPago);
+    }
+  }
+
+  static String _importe(double valor) => '\$ ${valor.toStringAsFixed(0)}';
+
+  /// QR sobre fondo blanco: el lector necesita contraste aunque el tema del
+  /// panel sea oscuro. El padding y el borde redondeado separan los módulos del
+  /// borde de la tarjeta.
+  Widget _qrBlanco({required Key clave, required String datos}) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: QrImageView(
+      key: clave,
+      data: datos,
+      size: 200,
+      backgroundColor: Colors.white,
+      eyeStyle: const QrEyeStyle(color: Colors.black),
+      dataModuleStyle: const QrDataModuleStyle(color: Colors.black),
+    ),
+  );
 }
 
-/// `HH:mm` en hora local del lavadero, sin offset (D-10.5).
-TimeOfDay? _parsearHora(String texto) {
-  final coincidencia =
-      RegExp(r'^\s*(\d{1,2}):(\d{2})\s*$').firstMatch(texto);
-
-  if (coincidencia == null) {
-    return null;
+TipoLavadoResumen? _tipoElegido(
+  List<TipoLavadoResumen> tipos,
+  String? tipoLavadoId,
+) {
+  for (final tipo in tipos) {
+    if (tipo.id == tipoLavadoId) {
+      return tipo;
+    }
   }
 
-  final hora = int.parse(coincidencia.group(1)!);
-  final minuto = int.parse(coincidencia.group(2)!);
-
-  if (hora > 23 || minuto > 59) {
-    return null;
-  }
-
-  return TimeOfDay(hour: hora, minute: minuto);
+  return null;
 }

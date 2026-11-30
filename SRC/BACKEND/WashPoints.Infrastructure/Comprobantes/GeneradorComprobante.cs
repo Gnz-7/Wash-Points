@@ -5,13 +5,29 @@ using WashPoints.Domain.Comprobantes;
 namespace WashPoints.Infrastructure.Comprobantes;
 
 /// <summary>
-/// Generador de comprobantes (SPECS/slice-02 §3, T-25): token CSPRNG de 256
-/// bits, hash SHA-256 y las dos representaciones del MISMO token canónico (QR y
-/// código Base32 Crockford).
+/// Generador de comprobantes (SPECS/slice-02 §3, T-25): token CSPRNG, hash
+/// SHA-256 y las dos representaciones del MISMO token canónico (QR y código
+/// Base32 Crockford).
+///
+/// <para>
+/// <b>Entropía del token: 40 bits.</b> El código de respaldo se dicta por
+/// teléfono y se tipea a mano, así que el formato se fijó en ocho caracteres
+/// Base32 Crockford (<c>XXXX-XXXX</c>): 8 caracteres × 5 bits = 40 bits. Para
+/// que el código y el QR decodifiquen al <b>mismo</b> token canónico
+/// (CA-S2.3) y el canje manual y la validación offline sigan funcionando sin
+/// cambios, el token se genera con 5 bytes (40 bits), no con 32. El QR sigue
+/// siendo la credencial principal y aporta la resistencia práctica a la
+/// enumeración; el código es el respaldo legible.
+/// </para>
 /// </summary>
 public sealed class GeneradorComprobante : IGeneradorComprobante
 {
-    private const int BytesEntropia = 32;
+    /// <summary>
+    /// Bytes de entropía del token. Cinco bytes (40 bits) es exactamente lo que
+    /// codifican ocho caracteres Base32: cualquier otro tamaño dejaría bits
+    /// sobrantes y el código no volvería al mismo token.
+    /// </summary>
+    private const int BytesEntropia = 5;
     private const int TamanoBloque = 4;
     private const string PrefijoQr = IGeneradorComprobante.PrefijoPayloadQr;
 

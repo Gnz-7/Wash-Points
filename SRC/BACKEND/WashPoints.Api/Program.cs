@@ -569,6 +569,7 @@ app.MapGet("/api/lavaderos/{id:guid}/slots", async (
     Guid id,
     string? fecha,
     string? tipoLavadoId,
+    string? puestoId,
     ServicioSlots slots,
     CancellationToken ct) =>
 {
@@ -595,9 +596,27 @@ app.MapGet("/api/lavaderos/{id:guid}/slots", async (
         });
     }
 
+    // Filtro opcional por puesto: la demanda espontánea ya eligió el puesto y
+    // necesita saber qué horarios puede cubrir ESE puesto, no cualquiera.
+    Guid? puestoFiltro = null;
+    if (!string.IsNullOrWhiteSpace(puestoId))
+    {
+        if (!Guid.TryParse(puestoId, out var puestoParseado) ||
+            puestoParseado == Guid.Empty)
+        {
+            return Results.BadRequest(new
+            {
+                error = "puesto_invalido",
+                detalle = "El puesto debe ser un uuid.",
+            });
+        }
+
+        puestoFiltro = puestoParseado;
+    }
+
     try
     {
-        var grilla = await slots.ObtenerAsync(id, fechaLocal, tipoId, ct);
+        var grilla = await slots.ObtenerAsync(id, fechaLocal, tipoId, ct, puestoFiltro);
 
         return Results.Ok(new
         {
@@ -837,14 +856,19 @@ app.MapPost("/api/turnos/{id:guid}/verificar-pago", async (
 .WithOpenApi();
 
 // Demanda espontánea (CU-07, slice-03 T-36): el local registra a un cliente que
-// llega sin turno. El turno nace `en_curso`, sin seña ni comprobante (RB-1 no
-// aplica a la espontánea, D1/D9). La ocupación y el evento de outbox se
+// llega sin turno. Desde el cobro de seña (slice-22) el alta pide `medioSena`:
+// efectivo deja el turno `confirmado` con el comprobante ya emitido y Mercado
+// Pago lo deja `pendiente_pago` con el `initPoint` de la preferencia (el webhook
+// lo confirma y emite el comprobante). La ocupación y el evento de outbox se
 // persisten juntos (RB-2), de modo que la disponibilidad se sincroniza al
-// instante. Errores: solapamiento -> 409 slot_ya_ocupado; datos inválidos -> 400.
+// instante. Errores: solapamiento -> 409 slot_ya_ocupado; datos inválidos -> 400;
+// sin cuenta vinculada o sin seña -> 422; pasarela caída -> 503.
 app.MapPost("/api/lavaderos/{id:guid}/turnos-espontaneos", async (
     Guid id,
     SolicitudEspontaneaHttp cuerpo,
+    ClaimsPrincipal usuario,
     RegistrarDemandaEspontaneaServicio servicio,
+    EntregaComprobanteServicio entrega,
     CancellationToken ct) =>
 {
     if (cuerpo.PuestoId == Guid.Empty ||
@@ -863,15 +887,41 @@ app.MapPost("/api/lavaderos/{id:guid}/turnos-espontaneos", async (
         return Results.BadRequest(new { error = "El campo 'inicio' debe ser una fecha ISO 8601." });
     }
 
+    // Sin `medioSena` el alta se comporta como siempre: cobro en efectivo.
+    var medioSena = cuerpo.MedioSena?.Trim().ToLowerInvariant() switch
+    {
+        null or "" or "efectivo" => MedioSena.Efectivo,
+        "mercadopago" => MedioSena.MercadoPago,
+        _ => (MedioSena?)null,
+    };
+
+    if (medioSena is null)
+    {
+        return Results.BadRequest(new
+        {
+            error = "medio_sena_invalido",
+            detalle = "El medio de cobro debe ser 'efectivo' o 'mercadopago'.",
+        });
+    }
+
     var solicitud = new SolicitudEspontanea(
         LavaderoId: id,
         PuestoId: cuerpo.PuestoId,
         TipoLavadoId: cuerpo.TipoLavadoId,
-        InicioUtc: ConversorHorario.AUtc(inicioLocal));
+        InicioUtc: ConversorHorario.AUtc(inicioLocal),
+        MedioSena: medioSena.Value);
 
     try
     {
         var turno = await servicio.RegistrarAsync(solicitud, ct);
+
+        // Efectivo: el comprobante se emitió en la misma transacción, así que se
+        // devuelve junto con el alta para que el panel lo muestre en el acto.
+        // Mercado Pago: todavía no hay comprobante (lo emite el webhook) y el
+        // panel arranca el polling con el `initPoint`.
+        var comprobante = await entrega.ObtenerAsync(
+            turno.Id, IdentidadDelToken.De(usuario), ct);
+
         return Results.Created($"/api/turnos/{turno.Id}", new
         {
             id = turno.Id,
@@ -879,11 +929,43 @@ app.MapPost("/api/lavaderos/{id:guid}/turnos-espontaneos", async (
             puestoId = turno.PuestoId,
             desde = ConversorHorario.ALocal(turno.InicioUtc),
             hasta = ConversorHorario.ALocal(turno.FinUtc),
+            precioSena = turno.PrecioSena,
+            mpPreferenceId = turno.MpPreferenceId,
+            initPoint = turno.InitPoint,
+            qr = comprobante?.PayloadQr,
+            codigo = comprobante?.CodigoRespaldo,
+            comprobanteExpiraEn = comprobante?.ExpiraEn,
         });
     }
     catch (TurnoConflictoException ex)
     {
         return Results.Conflict(new { error = "slot_ya_ocupado", detalle = ex.Message });
+    }
+    catch (SenaNoConfiguradaException ex)
+    {
+        return Results.Json(
+            new { error = "sena_no_configurada", detalle = ex.Message },
+            statusCode: StatusCodes.Status422UnprocessableEntity);
+    }
+    catch (MercadoPagoNoVinculadoException ex)
+    {
+        return Results.Json(
+            new { error = "mercadopago_no_vinculado", detalle = ex.Message },
+            statusCode: StatusCodes.Status422UnprocessableEntity);
+    }
+    catch (PasarelaNoDisponibleException)
+    {
+        return Results.Json(
+            new { error = "pasarela_no_disponible" },
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    catch (ComprobanteNoEmitidoException ex)
+    {
+        // Cobrar en efectivo sin poder emitir el comprobante deja al cliente sin
+        // token de presencia (RB-3): se rechaza el alta completa.
+        return Results.Json(
+            new { error = "comprobante_no_emitido", detalle = ex.Message },
+            statusCode: StatusCodes.Status503ServiceUnavailable);
     }
     catch (ArgumentException ex)
     {
@@ -2458,7 +2540,8 @@ public sealed record RegistroAdministradorHttp(
 public sealed record SolicitudEspontaneaHttp(
     Guid PuestoId,
     Guid TipoLavadoId,
-    string? Inicio);
+    string? Inicio,
+    string? MedioSena = null);
 
 /// <summary>Cuerpo del canje: payload QR (<c>washpoints://comprobante/…</c>) o código de respaldo.</summary>
 public sealed record SolicitudValidarComprobanteHttp(string? Comprobante);

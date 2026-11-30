@@ -15,7 +15,7 @@ void main() {
 
     final comprobante = await contenedor.read(comprobanteProvider('turno-1').future);
 
-    expect(comprobante.codigo, 'WPK-7Q4M-2XB9');
+    expect(comprobante.codigo, '7Q4M-2XB9');
     expect(falso.pedidos, ['turno-1']);
   });
 

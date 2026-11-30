@@ -1,13 +1,12 @@
+import '../../../core/errores/api_exception.dart';
 import '../../../core/red/cliente_http.dart';
+import '../domain/cobro_sena.dart';
 import '../domain/estado_turno_agenda.dart';
 import '../domain/repositorio_agenda.dart';
 import '../domain/turno_agenda.dart';
+import '../domain/turno_espontaneo.dart';
 
-/// Agenda sobre el cliente HTTP autenticado (CU-06 y CU-07).
-///
-/// Las fechas viajan en hora local del lavadero y sin offset (D-10.5): el
-/// backend ya entrega `desde`/`hasta` locales y espera `inicio` local, así que
-/// convertir acá crearía dos verdades sobre el mismo turno.
+/// Implementación HTTP de la agenda (CU-06, CU-07).
 class RepositorioAgendaHttp implements RepositorioAgenda {
   RepositorioAgendaHttp(this._api);
 
@@ -20,25 +19,19 @@ class RepositorioAgendaHttp implements RepositorioAgenda {
     String? puestoId,
     EstadoTurnoAgenda? estado,
   }) async {
-    final parametros = <String, dynamic>{'fecha': _fecha(fecha)};
-
-    if (puestoId != null && puestoId.isNotEmpty) {
-      parametros['puestoId'] = puestoId;
-    }
-
-    if (estado != null) {
-      parametros['estado'] = estado.codigo;
-    }
-
     final filas = await _api.obtenerLista(
       '/api/lavaderos/$lavaderoId/agenda',
-      parametros: parametros,
+      parametros: <String, dynamic>{
+        'fecha': _fecha(fecha),
+        'puestoId': ?puestoId,
+        if (estado != null) 'estado': estado.codigo,
+      },
     );
 
-    return filas
-        .whereType<Map<String, dynamic>>()
-        .map(TurnoAgenda.desdeJson)
-        .toList(growable: false);
+    return <TurnoAgenda>[
+      for (final fila in filas)
+        if (fila is Map<String, dynamic>) TurnoAgenda.desdeJson(fila),
+    ];
   }
 
   @override
@@ -54,20 +47,44 @@ class RepositorioAgendaHttp implements RepositorioAgenda {
       _accion(lavaderoId, turnoId, 'no-presentado');
 
   @override
-  Future<void> registrarEspontanea(
+  Future<TurnoEspontaneo> registrarEspontanea(
     String lavaderoId, {
     required String puestoId,
     required String tipoLavadoId,
     required DateTime inicio,
+    CobroSena cobro = CobroSena.efectivo,
   }) async {
-    await _api.enviar(
+    final cuerpo = await _api.enviar(
       '/api/lavaderos/$lavaderoId/turnos-espontaneos',
       cuerpo: <String, dynamic>{
         'puestoId': puestoId,
         'tipoLavadoId': tipoLavadoId,
         'inicio': _inicio(inicio),
+        'medioSena': cobro.codigo,
       },
     );
+
+    return TurnoEspontaneo.desdeJson(cuerpo);
+  }
+
+  @override
+  Future<EstadoTurnoAgenda> estadoTurno(String turnoId) async {
+    final cuerpo = await _api.obtener('/api/turnos/$turnoId');
+    return EstadoTurnoAgenda.desdeCodigo(cuerpo['estado'] as String?);
+  }
+
+  @override
+  Future<ComprobanteEspontaneo?> comprobante(String turnoId) async {
+    try {
+      final cuerpo = await _api.obtener('/api/turnos/$turnoId/comprobante');
+      return ComprobanteEspontaneo.desdeJson(cuerpo);
+    } on ApiException catch (error) {
+      // El turno existe pero todavía no tiene comprobante: el webhook no llegó.
+      if (error.estado == 404) {
+        return null;
+      }
+      rethrow;
+    }
   }
 
   Future<EstadoTurnoAgenda> _accion(
@@ -83,12 +100,11 @@ class RepositorioAgendaHttp implements RepositorioAgenda {
   }
 }
 
-String _fecha(DateTime valor) =>
-    '${valor.year.toString().padLeft(4, '0')}-'
-    '${_dos(valor.month)}-${_dos(valor.day)}';
+String _fecha(DateTime fecha) =>
+    '${fecha.year.toString().padLeft(4, '0')}-'
+    '${_dos(fecha.month)}-${_dos(fecha.day)}';
 
-String _inicio(DateTime valor) =>
-    '${_fecha(valor)}T${_dos(valor.hour)}:${_dos(valor.minute)}:'
-    '${_dos(valor.second)}';
+String _inicio(DateTime inicio) =>
+    '${_fecha(inicio)}T${_dos(inicio.hour)}:${_dos(inicio.minute)}:${_dos(inicio.second)}';
 
 String _dos(int valor) => valor.toString().padLeft(2, '0');

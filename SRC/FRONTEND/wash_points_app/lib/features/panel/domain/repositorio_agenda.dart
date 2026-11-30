@@ -1,14 +1,13 @@
+import 'cobro_sena.dart';
 import 'estado_turno_agenda.dart';
 import 'turno_agenda.dart';
+import 'turno_espontaneo.dart';
 
-/// Puerto de la agenda del lavadero (CU-06 y CU-07).
+/// Puerto de la agenda del lavadero (CU-06, CU-07).
 ///
-/// El panel no calcula ocupación ni decide si un turno se puede mover: pide la
-/// agenda del día, dispara las acciones y **cree lo que el servidor devuelve**
-/// (RB-2). La demanda espontánea entra por acá porque escribe sobre la misma
-/// fuente de verdad que la reserva de la app.
+/// El panel sólo pide y muestra: las transiciones y el cobro de la seña los
+/// decide el servidor (RB-1, RB-2).
 abstract interface class RepositorioAgenda {
-  /// Turnos del día indicado, opcionalmente filtrados por puesto y estado.
   Future<List<TurnoAgenda>> listar(
     String lavaderoId, {
     required DateTime fecha,
@@ -22,14 +21,19 @@ abstract interface class RepositorioAgenda {
 
   Future<EstadoTurnoAgenda> noPresentado(String lavaderoId, String turnoId);
 
-  /// Registra un cliente que llegó sin turno (CU-07, CA-S10.10).
-  ///
-  /// El servidor decide si el slot está libre; un conflicto llega como
-  /// `ApiException(slotYaOcupado)` y la UI lo informa sin perder la selección.
-  Future<void> registrarEspontanea(
+  /// Registra la demanda espontánea y devuelve lo que decidió el servidor:
+  /// estado, seña cobrada, comprobante (efectivo) o link de pago (MP).
+  Future<TurnoEspontaneo> registrarEspontanea(
     String lavaderoId, {
     required String puestoId,
     required String tipoLavadoId,
     required DateTime inicio,
+    CobroSena cobro = CobroSena.efectivo,
   });
+
+  /// Estado actual del turno, para el sondeo del pago por Mercado Pago.
+  Future<EstadoTurnoAgenda> estadoTurno(String turnoId);
+
+  /// Comprobante emitido, cuando el pago se acreditó después del alta.
+  Future<ComprobanteEspontaneo?> comprobante(String turnoId);
 }

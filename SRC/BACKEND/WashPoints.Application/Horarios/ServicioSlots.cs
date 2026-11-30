@@ -69,11 +69,20 @@ public sealed class ServicioSlots
     /// <see cref="FueraDeHorizonteException"/> (422) antes de tocar la
     /// ocupación.
     /// </summary>
+    /// <param name="puestoId">
+    /// Si viene, la grilla se limita a ese puesto: el panel de demanda
+    /// espontánea ya eligió dónde va a atender al cliente y no debe ofrecer un
+    /// horario que ese puesto no puede cubrir. Un puesto ajeno, inactivo o
+    /// incompatible con el servicio deja la grilla en <c>sin_puesto</c>. Es un
+    /// filtro aditivo: sin el parámetro el comportamiento es el de siempre
+    /// (cualquier puesto compatible).
+    /// </param>
     public async Task<GrillaSlots> ObtenerAsync(
         Guid lavaderoId,
         DateOnly fecha,
         Guid tipoLavadoId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Guid? puestoId = null)
     {
         var catalogo = await _catalogo.ObtenerCatalogoAsync(lavaderoId, ct)
             ?? throw new LavaderoNoEncontradoException($"No existe el lavadero {lavaderoId}.");
@@ -105,6 +114,7 @@ public sealed class ServicioSlots
 
         var puestos = catalogo.Puestos
             .Where(puesto => EsCompatible(catalogo, puesto.Id, tipoLavadoId))
+            .Where(puesto => puestoId is null || puesto.Id == puestoId.Value)
             .ToArray();
 
         // ListarDelDiaAsync filtra por el inicio del turno en el día local; una

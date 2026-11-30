@@ -4,7 +4,7 @@ import 'package:wash_points_app/features/comprobante/domain/repositorio_comproba
 /// Comprobante de ejemplo tal como lo devuelve el backend (T-96).
 Comprobante comprobanteDeEjemplo({
   String qr = 'washpoints://comprobante/token-abc',
-  String codigo = 'WPK-7Q4M-2XB9',
+  String codigo = '7Q4M-2XB9',
 }) =>
     Comprobante(
       qr: qr,

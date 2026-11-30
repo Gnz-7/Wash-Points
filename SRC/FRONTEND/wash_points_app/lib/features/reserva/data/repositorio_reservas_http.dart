@@ -22,12 +22,14 @@ class RepositorioReservasHttp implements RepositorioReservas {
     required String lavaderoId,
     required DateTime fecha,
     required String tipoLavadoId,
+    String? puestoId,
   }) async => GrillaSlots.desdeJson(
     await _api.obtener(
       '/api/lavaderos/$lavaderoId/slots',
       parametros: <String, dynamic>{
         'fecha': _diaLocal(fecha),
         'tipoLavadoId': tipoLavadoId,
+        if (puestoId != null && puestoId.isNotEmpty) 'puestoId': puestoId,
       },
     ),
   );

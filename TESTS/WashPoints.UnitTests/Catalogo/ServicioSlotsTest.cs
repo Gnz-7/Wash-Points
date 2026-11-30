@@ -215,6 +215,68 @@ public sealed class ServicioSlotsTest
     }
 
     [Fact]
+    public async Task AlFiltrarPorPuestoCuentaSoloEsePuesto()
+    {
+        // Dos puestos; el turno de 08:00 ocupa sólo el primero. Sin filtro la
+        // grilla ofrece el slot (queda el segundo libre); filtrando por el
+        // puesto ocupado, en cambio, ese horario ya no se ofrece. Es lo que
+        // necesita la demanda espontánea: ya eligió dónde va a atender.
+        var contexto = new Contexto(
+            cantidadPuestos: 2,
+            turnos: puestos => [TurnoConfirmado(puestos[0].Id, 8, 0, 8, 30)]);
+
+        var sinFiltro = await contexto.ObtenerAsync(Sabado);
+        Assert.True(sinFiltro.Slots[0].Disponible);
+        Assert.Equal(1, sinFiltro.Slots[0].PuestosLibres);
+
+        var puestoOcupado = await contexto.ObtenerAsync(
+            Sabado, puestoId: contexto.Puestos[0].Id);
+        Assert.False(puestoOcupado.Slots[0].Disponible);
+        Assert.Equal(0, puestoOcupado.Slots[0].PuestosLibres);
+        Assert.Equal("ocupado", puestoOcupado.Slots[0].Motivo);
+
+        var puestoLibre = await contexto.ObtenerAsync(
+            Sabado, puestoId: contexto.Puestos[1].Id);
+        Assert.True(puestoLibre.Slots[0].Disponible);
+        Assert.Equal(1, puestoLibre.Slots[0].PuestosLibres);
+    }
+
+    [Fact]
+    public async Task UnPuestoQueNoAtiendeElServicioDejaLaGrillaSinPuesto()
+    {
+        var contexto = new Contexto(
+            tiposPorPuesto: (puestos, otroTipo) =>
+                new Dictionary<Guid, IReadOnlyList<Guid>>
+                {
+                    [puestos[0].Id] = [otroTipo.Id],
+                });
+
+        var grilla = await contexto.ObtenerAsync(
+            Sabado, puestoId: contexto.Puestos[0].Id);
+
+        Assert.NotEmpty(grilla.Slots);
+        Assert.All(
+            grilla.Slots,
+            slot =>
+            {
+                Assert.False(slot.Disponible);
+                Assert.Equal(0, slot.PuestosLibres);
+                Assert.Equal("sin_puesto", slot.Motivo);
+            });
+    }
+
+    [Fact]
+    public async Task UnPuestoAjenoAlLavaderoDejaLaGrillaSinPuesto()
+    {
+        var contexto = new Contexto();
+
+        var grilla = await contexto.ObtenerAsync(Sabado, puestoId: Guid.NewGuid());
+
+        Assert.NotEmpty(grilla.Slots);
+        Assert.All(grilla.Slots, slot => Assert.Equal("sin_puesto", slot.Motivo));
+    }
+
+    [Fact]
     public async Task UnDiaSinFranjasDevuelveLaGrillaCerrada()
     {
         var contexto = new Contexto();
@@ -347,9 +409,14 @@ public sealed class ServicioSlotsTest
 
         public TipoLavado OtroTipo { get; }
 
-        public Task<GrillaSlots> ObtenerAsync(DateOnly fecha, Guid? tipoLavadoId = null) =>
+        public Task<GrillaSlots> ObtenerAsync(
+            DateOnly fecha, Guid? tipoLavadoId = null, Guid? puestoId = null) =>
             Servicio.ObtenerAsync(
-                LavaderoId, fecha, tipoLavadoId ?? Tipo.Id, CancellationToken.None);
+                LavaderoId,
+                fecha,
+                tipoLavadoId ?? Tipo.Id,
+                CancellationToken.None,
+                puestoId);
     }
 
     private sealed class ConsultaCatalogoFake : IConsultaCatalogo
