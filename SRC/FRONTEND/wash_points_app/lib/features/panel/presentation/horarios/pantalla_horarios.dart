@@ -144,7 +144,15 @@ class PantallaHorarios extends ConsumerWidget {
                 Expanded(
                   child: Text(
                     nombreDia(dia),
-                    style: Theme.of(context).textTheme.titleSmall,
+                    key: ValueKey('titulo_dia_$dia'),
+                    // Color literal a propósito: el tema del panel resuelve un
+                    // color oscuro para este texto y el nombre del día quedaba
+                    // ilegible sobre la tarjeta oscura.
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 TextButton(
