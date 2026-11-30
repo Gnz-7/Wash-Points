@@ -7,6 +7,7 @@ import '../../../core/errores/api_exception.dart';
 import '../../../core/mapas/capa_ruta.dart';
 import '../../../core/mapas/geocodificador.dart';
 import '../../../core/mapas/selector_ubicacion.dart';
+import '../../panel/presentation/estilo_panel.dart';
 import 'autenticacion_notifier.dart';
 
 /// Alta de cuenta de cliente o de administrador (T-92, CA-S9.4/CA-S9.5).
@@ -148,174 +149,223 @@ class _PantallaRegistroState extends ConsumerState<PantallaRegistro> {
   Widget build(BuildContext context) {
     final cargando = ref.watch(autenticacionProvider).isLoading;
     final entorno = ref.watch(entornoProvider);
+    // El contexto de este build es el ancestro: `Theme.of(context)` seguiría
+    // devolviendo el tema claro global, así que el tema oscuro se toma del
+    // estilo del panel y se consulta desde esta referencia.
+    final tema = EstiloPanel.tema;
 
-    return Semantics(
-      identifier: 'pantalla_registro',
-      child: Scaffold(
-        key: const ValueKey('pantalla_registro'),
-        appBar: AppBar(title: const Text('Crear cuenta')),
-        body: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment<bool>(
-                      value: false,
-                      label: Text('Cliente'),
-                      icon: Icon(Icons.directions_car_outlined),
-                    ),
-                    ButtonSegment<bool>(
-                      value: true,
-                      label: Text('Lavadero'),
-                      icon: Icon(Icons.local_car_wash_outlined),
-                    ),
-                  ],
-                  selected: <bool>{_esAdministrador},
-                  onSelectionChanged: cargando
-                      ? null
-                      : (seleccion) =>
-                          setState(() => _esAdministrador = seleccion.first),
-                ),
-                const SizedBox(height: 24),
-                Semantics(
-                  identifier: 'campo_nombre',
-                  child: TextField(
-                    key: const ValueKey('campo_nombre'),
-                    controller: _nombre,
-                    textCapitalization: TextCapitalization.words,
-                    decoration: const InputDecoration(labelText: 'Nombre'),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Semantics(
-                  identifier: 'campo_usuario',
-                  child: TextField(
-                    key: const ValueKey('campo_usuario'),
-                    controller: _usuario,
-                    autocorrect: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Usuario',
-                      helperText: 'Sin espacios, entre 3 y 50 caracteres.',
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Semantics(
-                  identifier: 'campo_contrasena',
-                  child: TextField(
-                    key: const ValueKey('campo_contrasena'),
-                    controller: _contrasena,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Contraseña',
-                      helperText: 'Al menos 8 caracteres.',
-                    ),
-                  ),
-                ),
-                if (_esAdministrador) ...[
-                  const SizedBox(height: 16),
-                  Semantics(
-                    identifier: 'campo_nombre_lavadero',
-                    child: TextField(
-                      key: const ValueKey('campo_nombre_lavadero'),
-                      controller: _nombreLavadero,
-                      textCapitalization: TextCapitalization.words,
-                      decoration: const InputDecoration(
-                        labelText: 'Nombre del lavadero',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Semantics(
-                    identifier: 'campo_direccion',
-                    child: TextField(
-                      key: const ValueKey('campo_direccion'),
-                      controller: _direccion,
-                      textInputAction: TextInputAction.search,
-                      textCapitalization: TextCapitalization.words,
-                      onSubmitted: (_) => _ubicarDireccion(),
-                      decoration: const InputDecoration(
-                        labelText: 'Dirección (opcional)',
-                        helperText:
-                            'Escribila y ubicá el pin, o tocá el mapa a mano.',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('boton_ubicar_direccion'),
-                      onPressed: _geocodificando || cargando
-                          ? null
-                          : _ubicarDireccion,
-                      icon: _geocodificando
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.search),
-                      label: const Text('Ubicar en el mapa'),
-                    ),
-                  ),
-                  if (_avisoGeocodificacion != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      _avisoGeocodificacion!,
-                      key: const ValueKey('aviso_geocodificacion'),
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  SelectorUbicacion(
-                    inicial: _ubicacion ??
-                        PuntoRuta(
-                          latitud: entorno.centroLatitud,
-                          longitud: entorno.centroLongitud,
+    return Theme(
+      data: tema,
+      child: Semantics(
+        identifier: 'pantalla_registro',
+        child: FondoPanel(
+          child: Scaffold(
+            key: const ValueKey('pantalla_registro'),
+            backgroundColor: Colors.transparent,
+            appBar: AppBar(title: const Text('Crear cuenta')),
+            body: SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SegmentedButton<bool>(
+                      style: SegmentedButton.styleFrom(
+                        backgroundColor: const Color(0x14FFFFFF),
+                        foregroundColor: EstiloPanel.texto,
+                        selectedBackgroundColor: EstiloPanel.celeste.withValues(
+                          alpha: 0.22,
                         ),
-                    punto: _ubicacion,
-                    alElegir: (punto) => setState(() => _ubicacion = punto),
-                  ),
-                ],
-                if (_error != null) ...[
-                  const SizedBox(height: 16),
-                  Text(
-                    _error!,
-                    key: const ValueKey('mensaje_error'),
-                    style: TextStyle(color: Theme.of(context).colorScheme.error),
-                  ),
-                ],
-                const SizedBox(height: 24),
-                Semantics(
-                  identifier: 'boton_registrarme',
-                  child: FilledButton(
-                    key: const ValueKey('boton_registrarme'),
-                    onPressed: cargando ? null : _registrarme,
-                    child: cargando
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('Crear cuenta'),
-                  ),
+                        selectedForegroundColor: EstiloPanel.texto,
+                        side: const BorderSide(color: EstiloPanel.borde),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      segments: const [
+                        ButtonSegment<bool>(
+                          value: false,
+                          label: Text('Cliente'),
+                          icon: Icon(Icons.directions_car_outlined),
+                        ),
+                        ButtonSegment<bool>(
+                          value: true,
+                          label: Text('Lavadero'),
+                          icon: Icon(Icons.local_car_wash_outlined),
+                        ),
+                      ],
+                      selected: <bool>{_esAdministrador},
+                      onSelectionChanged: cargando
+                          ? null
+                          : (seleccion) => setState(
+                              () => _esAdministrador = seleccion.first,
+                            ),
+                    ),
+                    const SizedBox(height: 24),
+                    TarjetaPanel(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Semantics(
+                            identifier: 'campo_nombre',
+                            child: TextField(
+                              key: const ValueKey('campo_nombre'),
+                              controller: _nombre,
+                              textCapitalization: TextCapitalization.words,
+                              decoration: const InputDecoration(
+                                labelText: 'Nombre',
+                                prefixIcon: Icon(Icons.badge_outlined),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Semantics(
+                            identifier: 'campo_usuario',
+                            child: TextField(
+                              key: const ValueKey('campo_usuario'),
+                              controller: _usuario,
+                              autocorrect: false,
+                              decoration: const InputDecoration(
+                                labelText: 'Usuario',
+                                helperText:
+                                    'Sin espacios, entre 3 y 50 caracteres.',
+                                prefixIcon: Icon(Icons.person_outline),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Semantics(
+                            identifier: 'campo_contrasena',
+                            child: TextField(
+                              key: const ValueKey('campo_contrasena'),
+                              controller: _contrasena,
+                              obscureText: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Contraseña',
+                                helperText: 'Al menos 8 caracteres.',
+                                prefixIcon: Icon(Icons.lock_outline),
+                              ),
+                            ),
+                          ),
+                          if (_esAdministrador) ...[
+                            const SizedBox(height: 16),
+                            Semantics(
+                              identifier: 'campo_nombre_lavadero',
+                              child: TextField(
+                                key: const ValueKey('campo_nombre_lavadero'),
+                                controller: _nombreLavadero,
+                                textCapitalization: TextCapitalization.words,
+                                decoration: const InputDecoration(
+                                  labelText: 'Nombre del lavadero',
+                                  prefixIcon: Icon(
+                                    Icons.local_car_wash_outlined,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            Semantics(
+                              identifier: 'campo_direccion',
+                              child: TextField(
+                                key: const ValueKey('campo_direccion'),
+                                controller: _direccion,
+                                textInputAction: TextInputAction.search,
+                                textCapitalization: TextCapitalization.words,
+                                onSubmitted: (_) => _ubicarDireccion(),
+                                decoration: const InputDecoration(
+                                  labelText: 'Dirección (opcional)',
+                                  helperText:
+                                      'Escribila y ubicá el pin, o tocá el mapa a mano.',
+                                  prefixIcon: Icon(Icons.place_outlined),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: OutlinedButton.icon(
+                                key: const ValueKey('boton_ubicar_direccion'),
+                                onPressed: _geocodificando || cargando
+                                    ? null
+                                    : _ubicarDireccion,
+                                icon: _geocodificando
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.search),
+                                label: const Text('Ubicar en el mapa'),
+                              ),
+                            ),
+                            if (_avisoGeocodificacion != null) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                _avisoGeocodificacion!,
+                                key: const ValueKey('aviso_geocodificacion'),
+                                style: TextStyle(
+                                  color: tema.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 16),
+                            SelectorUbicacion(
+                              inicial: _ubicacion ??
+                                  PuntoRuta(
+                                    latitud: entorno.centroLatitud,
+                                    longitud: entorno.centroLongitud,
+                                  ),
+                              punto: _ubicacion,
+                              alElegir: (punto) =>
+                                  setState(() => _ubicacion = punto),
+                            ),
+                          ],
+                          if (_error != null) ...[
+                            const SizedBox(height: 16),
+                            Text(
+                              _error!,
+                              key: const ValueKey('mensaje_error'),
+                              style: TextStyle(
+                                color: tema.colorScheme.error,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    Semantics(
+                      identifier: 'boton_registrarme',
+                      child: FilledButton(
+                        key: const ValueKey('boton_registrarme'),
+                        onPressed: cargando ? null : _registrarme,
+                        child: cargando
+                            ? const SizedBox(
+                                height: 20,
+                                width: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Crear cuenta'),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Semantics(
+                      identifier: 'boton_volver_al_login',
+                      child: TextButton(
+                        key: const ValueKey('boton_volver_al_login'),
+                        onPressed: cargando ? null : () => context.go('/login'),
+                        child: const Text('Ya tengo cuenta'),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                Semantics(
-                  identifier: 'boton_volver_al_login',
-                  child: TextButton(
-                    key: const ValueKey('boton_volver_al_login'),
-                    onPressed: cargando ? null : () => context.go('/login'),
-                    child: const Text('Ya tengo cuenta'),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
