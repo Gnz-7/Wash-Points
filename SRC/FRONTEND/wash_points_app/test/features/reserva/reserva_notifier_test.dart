@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wash_points_app/core/errores/api_exception.dart';
+import 'package:wash_points_app/features/reserva/domain/abridor_checkout.dart';
 import 'package:wash_points_app/features/reserva/domain/reserva.dart';
 import 'package:wash_points_app/features/reserva/presentation/reserva_notifier.dart';
 
@@ -10,7 +13,7 @@ import '../../soporte/repositorio_reservas_falso.dart';
 void main() {
   ProviderContainer contenedor(
     RepositorioReservasFalso repositorio,
-    AbridorCheckoutFalso abridor,
+    AbridorCheckout abridor,
   ) {
     final contenedor = ProviderContainer(
       overrides: <Override>[
@@ -105,6 +108,61 @@ void main() {
     await c.read(reservaProvider('lav-1').notifier).verificarEstado();
 
     expect(c.read(reservaProvider('lav-1')).fase, FaseReserva.esperandoPago);
+  });
+
+  test('la verificación conserva el enlace de pago del alta', () async {
+    // `Turno.InitPoint` es [NotMapped] en el backend: la respuesta de
+    // verificar-pago vuelve sin enlace. Sin conservarlo, «Pagar la seña» queda
+    // sin URL apenas corre el primer sondeo.
+    final repositorio = RepositorioReservasFalso(
+      estadoTurno: reservaDeEjemplo(initPoint: null),
+    );
+    final abridor = AbridorCheckoutFalso();
+    final c = contenedor(repositorio, abridor);
+
+    await confirmar(c);
+    await c.read(reservaProvider('lav-1').notifier).verificarEstado();
+
+    final estado = c.read(reservaProvider('lav-1'));
+    expect(estado.fase, FaseReserva.esperandoPago);
+    expect(estado.reserva!.initPoint, 'https://checkout.test/pref-1');
+
+    final abierto = await c
+        .read(reservaProvider('lav-1').notifier)
+        .abrirCheckout();
+    expect(abierto, isTrue);
+    expect(abridor.urls, <String>['https://checkout.test/pref-1']);
+  });
+
+  test('un checkout que abre tarde no revierte el pago confirmado', () async {
+    // Carrera real: el cliente toca «Pagar la seña», el sistema tarda en
+    // abrir, y mientras tanto el sondeo confirma el pago. El resultado del
+    // abridor no puede volver la fase a «esperando el pago».
+    final abridor = _AbridorLento();
+    final repositorio = RepositorioReservasFalso(
+      estadoTurno: reservaDeEjemplo(
+        estado: EstadoReserva.confirmada,
+        initPoint: null,
+      ),
+    );
+    final c = contenedor(repositorio, abridor);
+
+    await confirmar(c);
+
+    // El abridor queda pendiente: el sistema todavía no respondió.
+    final abriendo = c.read(reservaProvider('lav-1').notifier).abrirCheckout();
+
+    // Mientras espera, el sondeo confirma el pago.
+    await c.read(reservaProvider('lav-1').notifier).verificarEstado();
+    expect(c.read(reservaProvider('lav-1')).fase, FaseReserva.confirmada);
+
+    // El checkout responde después y no retrocede el estado.
+    abridor.terminar(true);
+    expect(await abriendo, isTrue);
+
+    final estado = c.read(reservaProvider('lav-1'));
+    expect(estado.fase, FaseReserva.confirmada);
+    expect(estado.reserva!.estado, EstadoReserva.confirmada);
   });
 
   test('un turno cancelado se muestra como rechazado', () async {
@@ -416,4 +474,22 @@ void main() {
     expect(estado.reserva, isNull);
     expect(repositorio.cancelaciones, isEmpty);
   });
+}
+
+/// Abridor que queda pendiente hasta que el test lo completa.
+///
+/// Simula la carrera entre abrir el checkout y una verificación que confirma el
+/// pago mientras el sistema todavía no respondió.
+class _AbridorLento implements AbridorCheckout {
+  final Completer<bool> _completado = Completer<bool>();
+
+  final List<String> urls = <String>[];
+
+  @override
+  Future<bool> abrir(String url) {
+    urls.add(url);
+    return _completado.future;
+  }
+
+  void terminar(bool abierto) => _completado.complete(abierto);
 }

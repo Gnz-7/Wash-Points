@@ -500,6 +500,47 @@ void main() {
     );
   });
 
+  testWidgets('el sondeo no borra el enlace y «Pagar la seña» sigue abriendo', (
+    tester,
+  ) async {
+    // Regresión: la verificación devuelve la reserva sin `initPoint` (el
+    // backend no lo persiste), así que el sondeo no puede pisar el enlace que
+    // trajo el alta o el botón queda muerto a los pocos segundos.
+    final repositorio = RepositorioReservasFalso(
+      estadoTurno: reservaDeEjemplo(initPoint: null),
+    );
+    final abridor = AbridorCheckoutFalso();
+
+    await tester.pumpWidget(
+      app(
+        repositorio,
+        abridor: abridor,
+        intervaloPolling: const Duration(milliseconds: 10),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await elegirTodo(tester);
+
+    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
+    await tester.ensureVisible(confirmar);
+    await tester.tap(confirmar);
+
+    // Sin pumpAndSettle: con el turno pendiente el sondeo nunca se detiene y
+    // seguiría agendando frames.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 30));
+    await tester.pump(const Duration(milliseconds: 30));
+
+    expect(repositorio.verificaciones, isNotEmpty);
+
+    final abrir = find.byKey(const ValueKey('boton_abrir_checkout'));
+    await tester.ensureVisible(abrir);
+    await tester.tap(abrir);
+    await tester.pump();
+
+    expect(abridor.urls, <String>['https://checkout.test/pref-1']);
+  });
+
   testWidgets('un evento terminal libera la pantalla para otra reserva', (
     tester,
   ) async {

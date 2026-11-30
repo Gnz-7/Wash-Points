@@ -159,6 +159,9 @@ class ReservaNotifier extends FamilyNotifier<EstadoReservaFlujo, String> {
   Timer? _polling;
   bool _revalidandoTurno = false;
 
+  /// Hay un checkout abriéndose: un segundo toque no abre otra pestaña.
+  bool _abriendoCheckout = false;
+
   /// Rechazos que dejan la grilla vieja: se vuelve a pedir (D-17.9, §5.4).
   static const _codigosQueRecarganGrilla = <CodigoError>{
     CodigoError.anticipacionInsuficiente,
@@ -223,6 +226,11 @@ class ReservaNotifier extends FamilyNotifier<EstadoReservaFlujo, String> {
 
   /// Abre el checkout de Mercado Pago. No cambia la fase: pagar no confirma.
   Future<bool> abrirCheckout() async {
+    // Doble toque: ya hay una pestaña abriéndose, no se lanza otra.
+    if (_abriendoCheckout) {
+      return false;
+    }
+
     final reserva = state.reserva;
     final url = reserva?.initPoint;
 
@@ -237,17 +245,29 @@ class ReservaNotifier extends FamilyNotifier<EstadoReservaFlujo, String> {
       return false;
     }
 
-    final abierto = await ref.read(abridorCheckoutProvider).abrir(url);
+    _abriendoCheckout = true;
+    try {
+      final abierto = await ref.read(abridorCheckoutProvider).abrir(url);
 
-    state = EstadoReservaFlujo(
-      fase: state.fase,
-      reserva: reserva,
-      mensaje: abierto
-          ? null
-          : 'No pudimos abrir el checkout. Verificá el estado del turno.',
-    );
+      // Mientras se abría, el sondeo pudo adoptar una reserva más nueva (o
+      // incluso confirmar el pago). En ese caso el estado vigente manda: solo
+      // se publica el resultado del intento, sin retroceder fase ni reserva.
+      if (state.reserva?.id != reserva.id) {
+        return abierto;
+      }
 
-    return abierto;
+      state = EstadoReservaFlujo(
+        fase: state.fase,
+        reserva: state.reserva,
+        mensaje: abierto
+            ? null
+            : 'No pudimos abrir el checkout. Verificá el estado del turno.',
+      );
+
+      return abierto;
+    } finally {
+      _abriendoCheckout = false;
+    }
   }
 
   /// Única vía a [FaseReserva.confirmada]: lo dice el backend, que a su vez
@@ -278,7 +298,10 @@ class ReservaNotifier extends FamilyNotifier<EstadoReservaFlujo, String> {
         return;
       }
 
-      state = EstadoReservaFlujo(fase: _faseDe(actual.estado), reserva: actual);
+      state = EstadoReservaFlujo(
+        fase: _faseDe(actual.estado),
+        reserva: _conEnlaceVigente(actual, reserva),
+      );
       _sincronizarPolling();
     } on ApiException catch (error) {
       if (generacion != _generacion) {
@@ -337,7 +360,10 @@ class ReservaNotifier extends FamilyNotifier<EstadoReservaFlujo, String> {
         return;
       }
 
-      state = EstadoReservaFlujo(fase: state.fase, reserva: actual);
+      state = EstadoReservaFlujo(
+        fase: state.fase,
+        reserva: _conEnlaceVigente(actual, reserva),
+      );
     } on Object {
       // Si no se puede revalidar por red, se conserva el estado conocido.
     } finally {
@@ -443,6 +469,32 @@ class ReservaNotifier extends FamilyNotifier<EstadoReservaFlujo, String> {
     _polling = Timer.periodic(
       intervalo,
       (_) => unawaited(verificarEstado(silencioso: true)),
+    );
+  }
+
+  /// Conserva el enlace de pago del alta al adoptar la reserva del servidor.
+  ///
+  /// `Turno.InitPoint` es `[NotMapped]`: la consulta de estado y
+  /// `verificar-pago` devuelven la reserva **sin** `initPoint`. Sin esto, el
+  /// primer tick del sondeo borraba el link y «Pagar la seña» dejaba de abrir
+  /// el checkout (el botón quedaba sin URL aunque siguiera habilitado).
+  static Reserva _conEnlaceVigente(Reserva actual, Reserva anterior) {
+    if (actual.initPoint != null ||
+        anterior.initPoint == null ||
+        actual.id != anterior.id) {
+      return actual;
+    }
+
+    return Reserva(
+      id: actual.id,
+      estado: actual.estado,
+      puestoId: actual.puestoId,
+      desde: actual.desde,
+      hasta: actual.hasta,
+      precioSena: actual.precioSena,
+      montoSena: actual.montoSena,
+      mpPreferenceId: actual.mpPreferenceId ?? anterior.mpPreferenceId,
+      initPoint: anterior.initPoint,
     );
   }
 
