@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'pantalla_inicio.dart';
@@ -16,6 +17,15 @@ class WashPointsApp extends ConsumerWidget {
     return MaterialApp.router(
       title: 'Wash Points',
       debugShowCheckedModeBanner: false,
+      // Español en toda la app. Sin estos delegates Material cae en inglés y
+      // los calendarios muestran "Select date", "Cancel" y "OK".
+      locale: const Locale('es'),
+      supportedLocales: const <Locale>[Locale('es'), Locale('es', 'AR')],
+      localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       theme: TemaWashPoints.claro,
       darkTheme: TemaWashPoints.oscuro,
       routerConfig: router,
