@@ -49,6 +49,8 @@ Widget _app(
   RepositorioAgendaFalso agenda, {
   CatalogoLavadero? catalogo,
   Duration? sondeo,
+  Duration? conciliacion,
+  int? maxConciliaciones,
   GrillaSlots? grilla,
   Stream<EventoTiempoReal>? eventos,
 }) =>
@@ -63,6 +65,10 @@ Widget _app(
         ),
         lavaderoActualProvider.overrideWithValue('lavadero-5'),
         if (sondeo != null) sondeoEspontaneaProvider.overrideWithValue(sondeo),
+        if (conciliacion != null)
+          intervaloConciliacionProvider.overrideWithValue(conciliacion),
+        if (maxConciliaciones != null)
+          maxConciliacionesProvider.overrideWithValue(maxConciliaciones),
         if (eventos != null)
           eventosTiempoRealProvider.overrideWithValue(eventos),
       ],
@@ -86,6 +92,8 @@ Future<void> _abrir(
   RepositorioAgendaFalso agenda, {
   CatalogoLavadero? catalogo,
   Duration? sondeo,
+  Duration? conciliacion,
+  int? maxConciliaciones,
   GrillaSlots? grilla,
   Stream<EventoTiempoReal>? eventos,
 }) async {
@@ -94,6 +102,8 @@ Future<void> _abrir(
       agenda,
       catalogo: catalogo,
       sondeo: sondeo,
+      conciliacion: conciliacion,
+      maxConciliaciones: maxConciliaciones,
       grilla: grilla,
       eventos: eventos,
     ),
@@ -416,5 +426,183 @@ void main() {
       reason: 'el sondeo no se corta mientras falte el QR',
     );
     expect(find.byKey(const ValueKey('qr_comprobante')), findsOneWidget);
+  });
+
+  testWidgets('Verificar pago ahora destraba el comprobante sin esperar el tick',
+      (tester) async {
+    final agenda = RepositorioAgendaFalso(
+      espontaneaDevuelta: _pendiente,
+      estadoVerificado: EstadoTurnoAgenda.confirmado,
+      comprobanteDevuelto: _comprobante,
+    );
+    await _abrir(
+      tester,
+      agenda,
+      sondeo: const Duration(minutes: 5),
+      conciliacion: const Duration(minutes: 5),
+    );
+    await _elegir(tester);
+    await tester.tap(find.byKey(const ValueKey('opcion_cobro_mercadopago')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('boton_confirmar_espontanea')));
+    await tester.pump();
+
+    final verificar = tester.widget<TextButton>(
+      find.byKey(const ValueKey('boton_verificar_pago_espontanea')),
+    );
+    expect(verificar.onPressed, isNotNull, reason: 'el pago sigue pendiente');
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('boton_verificar_pago_espontanea')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('boton_verificar_pago_espontanea')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(agenda.conciliaciones, 1);
+    expect(agenda.pagosVerificados, <String>['turno-10']);
+    expect(
+      agenda.sondeos,
+      1,
+      reason: 'el comprobante se pide recién después de conciliar',
+    );
+    expect(find.byKey(const ValueKey('qr_pago_sena')), findsNothing);
+    expect(find.byKey(const ValueKey('qr_comprobante')), findsOneWidget);
+  });
+
+  testWidgets('si Mercado Pago no informa el pago, avisa y deja reintentar',
+      (tester) async {
+    final agenda = RepositorioAgendaFalso(espontaneaDevuelta: _pendiente);
+    await _abrir(
+      tester,
+      agenda,
+      sondeo: const Duration(minutes: 5),
+      conciliacion: const Duration(minutes: 5),
+    );
+    await _elegir(tester);
+    await tester.tap(find.byKey(const ValueKey('opcion_cobro_mercadopago')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('boton_confirmar_espontanea')));
+    await tester.pump();
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('boton_verificar_pago_espontanea')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('boton_verificar_pago_espontanea')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(agenda.conciliaciones, 1);
+    expect(find.byKey(const ValueKey('aviso_conciliacion')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('error_conciliacion')),
+      findsNothing,
+      reason: 'todavía no informó el pago no es un error',
+    );
+    expect(find.byKey(const ValueKey('qr_pago_sena')), findsOneWidget);
+    expect(
+      tester
+          .widget<TextButton>(
+            find.byKey(const ValueKey('boton_verificar_pago_espontanea')),
+          )
+          .onPressed,
+      isNotNull,
+      reason: 'el operario puede volver a intentar',
+    );
+
+    // Cierra el diálogo para que los timers periódicos no queden vivos.
+    await tester.tap(find.byKey(const ValueKey('boton_cerrar_espontanea')));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('la conciliación automática se corta en el tope de intentos',
+      (tester) async {
+    final agenda = RepositorioAgendaFalso(espontaneaDevuelta: _pendiente);
+    await _abrir(
+      tester,
+      agenda,
+      sondeo: const Duration(minutes: 5),
+      conciliacion: const Duration(milliseconds: 10),
+      maxConciliaciones: 2,
+    );
+    await _elegir(tester);
+    await tester.tap(find.byKey(const ValueKey('opcion_cobro_mercadopago')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('boton_confirmar_espontanea')));
+    await tester.pump();
+
+    await tester.pump(const Duration(milliseconds: 35));
+    await tester.pump();
+
+    expect(agenda.conciliaciones, 2);
+
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
+
+    expect(
+      agenda.conciliaciones,
+      2,
+      reason: 'el tope corta la conciliación automática',
+    );
+    expect(find.byKey(const ValueKey('aviso_conciliacion')), findsOneWidget);
+
+    // Cierra el diálogo para que los timers periódicos no queden vivos.
+    await tester.tap(find.byKey(const ValueKey('boton_cerrar_espontanea')));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('un 503 corta la conciliación automática y deja el botón',
+      (tester) async {
+    final agenda = RepositorioAgendaFalso(
+      espontaneaDevuelta: _pendiente,
+      errorAlVerificarPago: ApiException(
+        CodigoError.pasarelaNoDisponible,
+        estado: 503,
+      ),
+    );
+    await _abrir(
+      tester,
+      agenda,
+      sondeo: const Duration(minutes: 5),
+      conciliacion: const Duration(milliseconds: 10),
+    );
+    await _elegir(tester);
+    await tester.tap(find.byKey(const ValueKey('opcion_cobro_mercadopago')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('boton_confirmar_espontanea')));
+    await tester.pump();
+
+    await tester.pump(const Duration(milliseconds: 15));
+    await tester.pump();
+
+    expect(agenda.conciliaciones, 1);
+    expect(find.byKey(const ValueKey('error_conciliacion')), findsOneWidget);
+    expect(find.byKey(const ValueKey('aviso_conciliacion')), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
+
+    expect(
+      agenda.conciliaciones,
+      1,
+      reason: 'un fallo real no se reintenta solo',
+    );
+    expect(
+      tester
+          .widget<TextButton>(
+            find.byKey(const ValueKey('boton_verificar_pago_espontanea')),
+          )
+          .onPressed,
+      isNotNull,
+      reason: 'el botón manual queda disponible',
+    );
+
+    // Cierra el diálogo para que el sondeo de respaldo no quede vivo.
+    await tester.tap(find.byKey(const ValueKey('boton_cerrar_espontanea')));
+    await tester.pumpAndSettle();
   });
 }

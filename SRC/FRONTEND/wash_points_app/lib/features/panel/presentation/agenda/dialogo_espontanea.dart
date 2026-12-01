@@ -21,6 +21,19 @@ final sondeoEspontaneaProvider = Provider<Duration>(
   (ref) => const Duration(seconds: 3),
 );
 
+/// Cada cuánto el diálogo concilia en caliente con Mercado Pago mientras el
+/// turno sigue pendiente (D-24.1).
+///
+/// Es más lento que el sondeo a propósito: cada intento no lee la base, le pide
+/// a la pasarela que busque el pago con el token del lavadero.
+final intervaloConciliacionProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 6),
+);
+
+/// Tope de conciliaciones automáticas por alta: con el intervalo por defecto son
+/// ~30 s. Después queda el botón manual, que no gasta presupuesto.
+final maxConciliacionesProvider = Provider<int>((ref) => 5);
+
 /// Tope de sondeos: el turno pendiente expira a los 5 minutos
 /// (`Pagos:TtlReservaMinutos`), así que no tiene sentido seguir consultando.
 const int _maxSondeos = 100;
@@ -35,6 +48,8 @@ const int _maxSondeos = 100;
 ///   (que emite el comprobante). La consulta de respaldo corre cada 3 s, pero
 ///   el evento `agendaActualizada` del canal la adelanta apenas se commitea el
 ///   pago, para que el comprobante aparezca junto con la agenda del fondo.
+///   Como Sandbox tarda en notificar, además se concilia contra Mercado Pago
+///   (cada 6 s, hasta 5 intentos) y hay un botón «Verificar pago ahora».
 ///
 /// El diálogo **no se cierra solo**: el operario decide cuándo terminar con
 /// «Listo» (CA-S22.4).
@@ -48,6 +63,8 @@ class DialogoEspontanea extends ConsumerStatefulWidget {
 class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
   Timer? _sondeo;
   int _sondeos = 0;
+  Timer? _conciliacion;
+  int _conciliaciones = 0;
   StreamSubscription<EventoTiempoReal>? _eventos;
 
   @override
@@ -70,6 +87,7 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
   void dispose() {
     unawaited(_eventos?.cancel());
     _sondeo?.cancel();
+    _conciliacion?.cancel();
     super.dispose();
   }
 
@@ -153,6 +171,52 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
     });
   }
 
+  void _detenerConciliacion() {
+    _conciliacion?.cancel();
+    _conciliacion = null;
+    _conciliaciones = 0;
+  }
+
+  /// Arranca o corta la conciliación activa contra Mercado Pago.
+  ///
+  /// Corre en paralelo al sondeo, que sólo lee la base: esto es para cuando
+  /// Sandbox demora en enviar el webhook. Se corta al acreditarse el pago, al
+  /// agotar [maxConciliacionesProvider] o ante un fallo de la pasarela; en ese
+  /// último caso el operario sigue teniendo el botón manual.
+  void _sincronizarConciliacion(bool debeConciliar) {
+    if (!debeConciliar) {
+      _detenerConciliacion();
+      return;
+    }
+
+    if (_conciliacion != null) {
+      return;
+    }
+
+    final intervalo = ref.read(intervaloConciliacionProvider);
+    final maximo = ref.read(maxConciliacionesProvider);
+
+    _conciliacion = Timer.periodic(intervalo, (_) {
+      if (!mounted) {
+        _detenerConciliacion();
+        return;
+      }
+
+      if (!ref.read(espontaneaProvider).debeConciliar) {
+        _detenerConciliacion();
+        return;
+      }
+
+      _conciliaciones++;
+      if (_conciliaciones > maximo) {
+        _detenerConciliacion();
+        return;
+      }
+
+      unawaited(ref.read(espontaneaProvider.notifier).verificarPagoAhora());
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final lavaderoId = ref.watch(lavaderoActualProvider);
@@ -162,6 +226,11 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
     ref.listen(
       espontaneaProvider.select((valor) => valor.debeSondear),
       (_, debeSondear) => _sincronizarSondeo(debeSondear),
+    );
+
+    ref.listen(
+      espontaneaProvider.select((valor) => valor.debeConciliar),
+      (_, debeConciliar) => _sincronizarConciliacion(debeConciliar),
     );
 
     final registrado = estado.turno != null;
@@ -435,6 +504,38 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
             key: const ValueKey('estado_sena_pendiente'),
             style: estilo,
           ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const ValueKey('boton_verificar_pago_espontanea'),
+              onPressed: estado.conciliando ? null : _verificarPago,
+              icon: estado.conciliando
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.sync_rounded, size: 18),
+              label: Text(
+                estado.conciliando
+                    ? 'Consultando…'
+                    : 'Verificar pago ahora',
+              ),
+            ),
+          ),
+          if (estado.avisoConciliacion != null)
+            Text(
+              estado.avisoConciliacion!,
+              key: const ValueKey('aviso_conciliacion'),
+              style: estilo,
+            ),
+          if (estado.errorConciliacion != null)
+            Text(
+              estado.errorConciliacion!,
+              key: const ValueKey('error_conciliacion'),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
         ] else if (estado.qr != null) ...<Widget>[
           Text(
             'Comprobante del turno',
@@ -486,8 +587,26 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
     // llama al servidor.
     await notifier.registrar();
     if (mounted) {
-      _sincronizarSondeo(ref.read(espontaneaProvider).debeSondear);
+      final estado = ref.read(espontaneaProvider);
+      _sincronizarSondeo(estado.debeSondear);
+      _sincronizarConciliacion(estado.debeConciliar);
     }
+  }
+
+  /// Fuerza una conciliación con Mercado Pago sin esperar al webhook.
+  ///
+  /// Sirve cuando el cliente dice que ya pagó y la notificación todavía no
+  /// llegó. Si el servidor confirma, el comprobante aparece por el sondeo; si
+  /// la pasarela todavía no informa, se muestra el aviso neutro.
+  Future<void> _verificarPago() async {
+    final confirmado = await ref
+        .read(espontaneaProvider.notifier)
+        .verificarPagoAhora();
+    if (!mounted || !confirmado) {
+      return;
+    }
+
+    _detenerConciliacion();
   }
 
   /// Deshace el alta mientras el turno todavía espera el pago.
@@ -498,6 +617,7 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
   /// (RB-2).
   Future<void> _cancelar() async {
     _detenerSondeo();
+    _detenerConciliacion();
 
     final notifier = ref.read(espontaneaProvider.notifier);
     final cancelado = await notifier.cancelar();

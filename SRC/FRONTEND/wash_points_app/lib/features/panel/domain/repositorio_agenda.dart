@@ -1,4 +1,5 @@
 import 'cobro_sena.dart';
+import 'conciliacion_pago.dart';
 import 'estado_turno_agenda.dart';
 import 'turno_agenda.dart';
 import 'turno_espontaneo.dart';
@@ -33,6 +34,14 @@ abstract interface class RepositorioAgenda {
 
   /// Estado actual del turno, para el sondeo del pago por Mercado Pago.
   Future<EstadoTurnoAgenda> estadoTurno(String turnoId);
+
+  /// Conciliación en caliente: el servidor consulta Mercado Pago sin esperar
+  /// al webhook y devuelve en qué estado quedó el turno.
+  ///
+  /// Sirve para destrabar el comprobante cuando la notificación de la pasarela
+  /// tarda (Sandbox). Aplica exactamente la misma regla atómica que el webhook,
+  /// así que es idempotente: repetirla no cobra ni emite dos veces (RB-1).
+  Future<ResultadoVerificacionPago> verificarPago(String turnoId);
 
   /// Comprobante emitido, cuando el pago se acreditó después del alta.
   Future<ComprobanteEspontaneo?> comprobante(String turnoId);

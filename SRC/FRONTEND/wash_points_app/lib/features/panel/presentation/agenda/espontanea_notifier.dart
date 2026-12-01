@@ -5,6 +5,7 @@ import '../../../../core/errores/api_exception.dart';
 import '../../../reserva/domain/grilla_slots.dart';
 import '../../../reserva/presentation/reserva_notifier.dart';
 import '../../domain/cobro_sena.dart';
+import '../../domain/conciliacion_pago.dart';
 import '../../domain/estado_turno_agenda.dart';
 import '../../domain/turno_espontaneo.dart';
 import '../lavadero_actual.dart';
@@ -26,11 +27,14 @@ class EstadoEspontanea {
     this.guardando = false,
     this.verificando = false,
     this.cancelando = false,
+    this.conciliando = false,
     this.cargandoHorarios = false,
     this.horarios = const <SlotDisponible>[],
     this.errorHorarios,
     this.errorAccion,
     this.detalleAccion,
+    this.errorConciliacion,
+    this.avisoConciliacion,
     this.turno,
     this.qr,
     this.codigo,
@@ -48,6 +52,20 @@ class EstadoEspontanea {
 
   /// La cancelación está en vuelo: evita dos pedidos y deshabilita el botón.
   final bool cancelando;
+
+  /// Hay una conciliación en caliente con Mercado Pago en vuelo.
+  final bool conciliando;
+
+  /// Fallo real de la conciliación (pasarela caída, turno sin vincular, red).
+  ///
+  /// Separado de [avisoConciliacion]: un error deja el botón manual disponible
+  /// y corta la conciliación automática.
+  final String? errorConciliacion;
+
+  /// Aviso neutro: Mercado Pago todavía no informa el pago.
+  ///
+  /// No es un error —el cliente puede estar pagando— y el sondeo sigue.
+  final String? avisoConciliacion;
 
   /// La grilla de horarios se está pidiendo al servidor.
   final bool cargandoHorarios;
@@ -105,6 +123,12 @@ class EstadoEspontanea {
     return actual.estado == EstadoTurnoAgenda.confirmado && qr == null;
   }
 
+  /// La conciliación en caliente corre sólo mientras el turno espera el pago.
+  ///
+  /// Se corta sola si la pasarela falló ([errorConciliacion]): un 503 no se
+  /// reintenta en segundo plano, el operario decide con el botón manual.
+  bool get debeConciliar => esperandoPago && errorConciliacion == null;
+
   /// Sólo un turno pendiente de pago se puede cancelar desde el diálogo.
   ///
   /// Una vez confirmado ya hay seña cobrada (efectivo entregado o pago de
@@ -120,11 +144,14 @@ class EstadoEspontanea {
     bool? guardando,
     bool? verificando,
     bool? cancelando,
+    bool? conciliando,
     bool? cargandoHorarios,
     Object? horarios = _sinCambio,
     Object? errorHorarios = _sinCambio,
     Object? errorAccion = _sinCambio,
     Object? detalleAccion = _sinCambio,
+    Object? errorConciliacion = _sinCambio,
+    Object? avisoConciliacion = _sinCambio,
     Object? turno = _sinCambio,
     Object? qr = _sinCambio,
     Object? codigo = _sinCambio,
@@ -137,6 +164,7 @@ class EstadoEspontanea {
     guardando: guardando ?? this.guardando,
     verificando: verificando ?? this.verificando,
     cancelando: cancelando ?? this.cancelando,
+    conciliando: conciliando ?? this.conciliando,
     cargandoHorarios: cargandoHorarios ?? this.cargandoHorarios,
     horarios:
         _leer<List<SlotDisponible>>(horarios, this.horarios) ??
@@ -144,6 +172,8 @@ class EstadoEspontanea {
     errorHorarios: _leer<String>(errorHorarios, this.errorHorarios),
     errorAccion: _leer<String>(errorAccion, this.errorAccion),
     detalleAccion: _leer<String>(detalleAccion, this.detalleAccion),
+    errorConciliacion: _leer<String>(errorConciliacion, this.errorConciliacion),
+    avisoConciliacion: _leer<String>(avisoConciliacion, this.avisoConciliacion),
     turno: _leer<TurnoEspontaneo>(turno, this.turno),
     qr: _leer<String>(qr, this.qr),
     codigo: _leer<String>(codigo, this.codigo),
@@ -392,6 +422,63 @@ class EspontaneaNotifier extends Notifier<EstadoEspontanea> {
       }
     } on ApiException {
       state = state.copia(verificando: false);
+    }
+  }
+
+  /// Conciliación en caliente contra Mercado Pago (D-24.1).
+  ///
+  /// No espera al webhook: le pide al servidor que consulte la pasarela con el
+  /// token del lavadero (`POST /api/turnos/{id}/verificar-pago`). Si el pago ya
+  /// está acreditado, la misma transacción emitió el comprobante y encoló la
+  /// agenda (RB-2), así que después alcanza con [verificarSena] para traer el
+  /// QR por el camino de siempre.
+  ///
+  /// Devuelve `true` sólo cuando el turno dejó de esperar el pago. Un
+  /// «Mercado Pago todavía no informa» es un aviso neutro, no un error.
+  Future<bool> verificarPagoAhora() async {
+    final actual = state;
+    final turno = actual.turno;
+
+    if (turno == null || actual.conciliando || !actual.esperandoPago) {
+      return false;
+    }
+
+    state = actual.copia(
+      conciliando: true,
+      errorConciliacion: null,
+      avisoConciliacion: null,
+    );
+
+    try {
+      final resultado = await ref
+          .read(repositorioAgendaProvider)
+          .verificarPago(turno.id);
+
+      state = state.copia(conciliando: false);
+
+      if (resultado.estado == EstadoTurnoAgenda.pendientePago) {
+        state = state.copia(
+          avisoConciliacion:
+              resultado.conciliacion == ConciliacionPago.sinPreferencia
+              ? 'Este turno no tiene un cobro de Mercado Pago asociado.'
+              : 'Mercado Pago todavía no informa el pago. '
+                    'Esperá unos segundos o volvé a verificar.',
+        );
+        return false;
+      }
+
+      // El pago se acreditó (o el turno cambió de estado): el comprobante ya se
+      // emitió en la misma transacción, se pide por el camino del sondeo.
+      await verificarSena();
+      return true;
+    } on ApiException catch (error) {
+      state = state.copia(
+        conciliando: false,
+        errorConciliacion: error.codigo == CodigoError.pasarelaNoDisponible
+            ? 'Mercado Pago no respondió. Probá de nuevo en unos segundos.'
+            : error.mensaje,
+      );
+      return false;
     }
   }
 

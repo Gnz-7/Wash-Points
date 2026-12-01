@@ -1,6 +1,7 @@
 import '../../../core/errores/api_exception.dart';
 import '../../../core/red/cliente_http.dart';
 import '../domain/cobro_sena.dart';
+import '../domain/conciliacion_pago.dart';
 import '../domain/estado_turno_agenda.dart';
 import '../domain/repositorio_agenda.dart';
 import '../domain/turno_agenda.dart';
@@ -71,6 +72,20 @@ class RepositorioAgendaHttp implements RepositorioAgenda {
   Future<EstadoTurnoAgenda> estadoTurno(String turnoId) async {
     final cuerpo = await _api.obtener('/api/turnos/$turnoId');
     return EstadoTurnoAgenda.desdeCodigo(cuerpo['estado'] as String?);
+  }
+
+  @override
+  Future<ResultadoVerificacionPago> verificarPago(String turnoId) async {
+    // POST sin cuerpo: el servidor resuelve la preferencia del turno y consulta
+    // Mercado Pago con el token del lavadero (nunca con datos del cliente).
+    final cuerpo = await _api.enviar('/api/turnos/$turnoId/verificar-pago');
+
+    return ResultadoVerificacionPago(
+      estado: EstadoTurnoAgenda.desdeCodigo(cuerpo['estado'] as String?),
+      conciliacion: ConciliacionPago.desdeCodigo(
+        cuerpo['conciliacion'] as String?,
+      ),
+    );
   }
 
   @override

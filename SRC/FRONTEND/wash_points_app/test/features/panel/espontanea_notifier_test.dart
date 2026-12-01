@@ -452,4 +452,113 @@ void main() {
     expect(completo.qr, 'QR-COMPROBANTE');
     expect(completo.debeSondear, isFalse);
   });
+
+  test('conciliar en caliente confirma el pago y trae el comprobante', () async {
+    final repositorio = RepositorioAgendaFalso(
+      espontaneaDevuelta: _pendiente,
+      estadoVerificado: EstadoTurnoAgenda.confirmado,
+      comprobanteDevuelto: const ComprobanteEspontaneo(
+        qr: 'QR-COMPROBANTE',
+        codigo: 'ABC123',
+      ),
+    );
+    final contenedor = _contenedor(repositorio);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+    notifier.cambiarInicio(DateTime(2026, 10, 31, 9, 30));
+    notifier.seleccionarCobro(CobroSena.mercadopago);
+    await notifier.registrar();
+
+    final conciliado = await notifier.verificarPagoAhora();
+
+    final estado = contenedor.read(espontaneaProvider);
+    expect(conciliado, isTrue);
+    expect(repositorio.conciliaciones, 1);
+    expect(repositorio.pagosVerificados, <String>['turno-10']);
+    expect(estado.conciliando, isFalse);
+    expect(estado.errorConciliacion, isNull);
+    expect(estado.avisoConciliacion, isNull);
+    expect(estado.turno?.estado, EstadoTurnoAgenda.confirmado);
+    expect(estado.qr, 'QR-COMPROBANTE');
+    expect(estado.esperandoPago, isFalse);
+    expect(estado.debeConciliar, isFalse);
+  });
+
+  test('si Mercado Pago todavía no informa, avisa sin cortar el sondeo', () async {
+    final repositorio = RepositorioAgendaFalso(espontaneaDevuelta: _pendiente);
+    final contenedor = _contenedor(repositorio);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+    notifier.cambiarInicio(DateTime(2026, 10, 31, 9, 30));
+    notifier.seleccionarCobro(CobroSena.mercadopago);
+    await notifier.registrar();
+
+    final conciliado = await notifier.verificarPagoAhora();
+
+    final estado = contenedor.read(espontaneaProvider);
+    expect(conciliado, isFalse);
+    expect(repositorio.conciliaciones, 1);
+    expect(estado.conciliando, isFalse);
+    expect(estado.errorConciliacion, isNull);
+    expect(estado.avisoConciliacion, contains('todavía no informa'));
+    expect(estado.esperandoPago, isTrue);
+    expect(estado.debeConciliar, isTrue);
+  });
+
+  test('un 503 de la pasarela corta la conciliación automática', () async {
+    final repositorio = RepositorioAgendaFalso(
+      espontaneaDevuelta: _pendiente,
+      errorAlVerificarPago: ApiException(
+        CodigoError.pasarelaNoDisponible,
+        estado: 503,
+      ),
+    );
+    final contenedor = _contenedor(repositorio);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+    notifier.cambiarInicio(DateTime(2026, 10, 31, 9, 30));
+    notifier.seleccionarCobro(CobroSena.mercadopago);
+    await notifier.registrar();
+
+    final conciliado = await notifier.verificarPagoAhora();
+
+    final estado = contenedor.read(espontaneaProvider);
+    expect(conciliado, isFalse);
+    expect(estado.conciliando, isFalse);
+    expect(
+      estado.errorConciliacion,
+      'Mercado Pago no respondió. Probá de nuevo en unos segundos.',
+    );
+    expect(estado.avisoConciliacion, isNull);
+    expect(estado.esperandoPago, isTrue);
+    expect(
+      estado.debeConciliar,
+      isFalse,
+      reason: 'un fallo real no se reintenta solo; queda el botón manual',
+    );
+  });
+
+  test('sin turno pendiente no se consulta la pasarela', () async {
+    final repositorio = RepositorioAgendaFalso();
+    final contenedor = _contenedor(repositorio);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+
+    expect(await notifier.verificarPagoAhora(), isFalse);
+    expect(repositorio.conciliaciones, 0);
+
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+    notifier.cambiarInicio(DateTime(2026, 10, 31, 9, 30));
+    await notifier.registrar();
+
+    expect(await notifier.verificarPagoAhora(), isFalse);
+    expect(
+      repositorio.conciliaciones,
+      0,
+      reason: 'el alta en efectivo ya nace confirmada: no hay nada que conciliar',
+    );
+  });
 }

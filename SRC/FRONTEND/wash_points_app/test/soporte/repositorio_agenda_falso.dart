@@ -1,4 +1,5 @@
 import 'package:wash_points_app/features/panel/domain/cobro_sena.dart';
+import 'package:wash_points_app/features/panel/domain/conciliacion_pago.dart';
 import 'package:wash_points_app/features/panel/domain/estado_turno_agenda.dart';
 import 'package:wash_points_app/features/panel/domain/repositorio_agenda.dart';
 import 'package:wash_points_app/features/panel/domain/turno_agenda.dart';
@@ -25,6 +26,9 @@ class RepositorioAgendaFalso implements RepositorioAgenda {
     this.estadoSondeo,
     this.comprobanteDevuelto,
     this.errorAlConsultarEstado,
+    this.estadoVerificado,
+    this.conciliacionDevuelta,
+    this.errorAlVerificarPago,
   }) : turnos = turnos ?? <TurnoAgenda>[];
 
   final List<TurnoAgenda> turnos;
@@ -51,10 +55,21 @@ class RepositorioAgendaFalso implements RepositorioAgenda {
   /// Falla del sondeo (red caída, por ejemplo).
   Object? errorAlConsultarEstado;
 
+  /// Estado que devuelve la conciliación en caliente. Si es nulo se usa
+  /// [estadoSondeo] y, si tampoco hay, el turno sigue pendiente.
+  EstadoTurnoAgenda? estadoVerificado;
+
+  /// Resultado de conciliación explícito; si es nulo se deriva del estado.
+  ConciliacionPago? conciliacionDevuelta;
+
+  /// Falla de la conciliación (pasarela caída, turno sin vincular).
+  Object? errorAlVerificarPago;
+
   int listadas = 0;
   int espontaneas = 0;
   int sondeos = 0;
   int comprobantesPedidos = 0;
+  int conciliaciones = 0;
 
   final List<({DateTime fecha, String? puestoId, EstadoTurnoAgenda? estado})>
       consultas =
@@ -77,6 +92,8 @@ class RepositorioAgendaFalso implements RepositorioAgenda {
       })>[];
 
   final List<String> estadosConsultados = <String>[];
+
+  final List<String> pagosVerificados = <String>[];
 
   @override
   Future<List<TurnoAgenda>> listar(
@@ -155,6 +172,28 @@ class RepositorioAgendaFalso implements RepositorioAgenda {
     comprobantesPedidos++;
 
     return comprobanteDevuelto;
+  }
+
+  @override
+  Future<ResultadoVerificacionPago> verificarPago(String turnoId) async {
+    conciliaciones++;
+    pagosVerificados.add(turnoId);
+
+    if (errorAlVerificarPago != null) {
+      throw errorAlVerificarPago!;
+    }
+
+    final estado =
+        estadoVerificado ?? estadoSondeo ?? EstadoTurnoAgenda.pendientePago;
+
+    return ResultadoVerificacionPago(
+      estado: estado,
+      conciliacion:
+          conciliacionDevuelta ??
+          (estado == EstadoTurnoAgenda.pendientePago
+              ? ConciliacionPago.sinPago
+              : ConciliacionPago.aplicado),
+    );
   }
 
   Future<EstadoTurnoAgenda> _accion(
