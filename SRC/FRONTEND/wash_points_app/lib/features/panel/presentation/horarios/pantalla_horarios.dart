@@ -14,7 +14,7 @@ import 'horarios_notifier.dart';
 /// queda vacía se avisa antes de guardar, porque un lavadero sin franjas
 /// queda cerrado y no acepta reservas (D-17.2, CA-17.27).
 ///
-/// Claves estables para Maestro: `pantalla_horarios`, `dia_<n>`,
+/// Claves estables para el E2E: `pantalla_horarios`, `dia_<n>`,
 /// `agregar_franja_<n>`, `quitar_franja_<n>_<i>`, `campo_apertura`,
 /// `campo_cierre`, `boton_confirmar_franja`, `boton_guardar_horarios`,
 /// `aviso_sin_horarios`, `dialogo_cerrado`, `boton_confirmar_cierre`.

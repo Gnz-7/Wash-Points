@@ -14,4 +14,3 @@ build/
 .gradle/
 android/.gradle/
 test/
-maestro/

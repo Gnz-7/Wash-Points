@@ -1,0 +1,21 @@
+{
+  "name": "wash-points-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pruebas E2E de Wash Points con Playwright sobre la web del compose (slice-25).",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:admin": "playwright test --project=desktop-admin",
+    "test:cliente": "playwright test --project=mobile-cliente",
+    "test:ui": "playwright test --ui",
+    "test:debug": "playwright test --debug",
+    "typecheck": "tsc --noEmit",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}

@@ -1,6 +1,6 @@
 # Slice 09 — Frontend del cliente (Flutter)
 
-> **Para agentes implementadores:** este documento es **spec + plan en un único archivo**. Recorrer las tareas T-90…T-96 en orden; cada tarea de implementación abre con la prueba que debe fallar primero (`flutter test` o flujo Maestro).
+> **Para agentes implementadores:** este documento es **spec + plan en un único archivo**. Recorrer las tareas T-90…T-96 en orden; cada tarea de implementación abre con la prueba que debe fallar primero (`flutter test` o flujo Playwright).
 >
 > Basado en `OVERVIEW.md` §3 (actores) y §4.1 (módulo de clientes), `DOCS/ARCHITECTURE.md` §7.1 (sesión y claims) y en los contratos ya publicados por slice-05, slice-07 y slice-08. Este es el **primer slice de frontend**: hasta ahora el repositorio solo contiene backend.
 
@@ -9,7 +9,7 @@
 | **Rol ejecutor** | `frontend` (§2.3) + `qa` (§2.6); `architect` para T-90 |
 | **Estado** | Aprobado — T-90, T-91, T-92, T-93, T-94, T-95 y T-96 completadas (slice cerrado) |
 | **Objetivo** | Entregar el flujo integral del **cliente conductor** en una app Flutter: registrarse o iniciar sesión, buscar lavaderos por proximidad, ver disponibilidad en tiempo real y obtener el comprobante de la reserva. |
-| **Criterio de cierre** | CA-S9.1…CA-S9.15 con evidencia ejecutable (`flutter analyze`, `flutter test`, flujo Maestro); la app no inventa reglas de negocio (RB-1/RB-2/RB-3 se resuelven en el servidor) y degrada con claridad cuando el canal en tiempo real cae. |
+| **Criterio de cierre** | CA-S9.1…CA-S9.15 con evidencia ejecutable (`flutter analyze`, `flutter test`, flujo Playwright); la app no inventa reglas de negocio (RB-1/RB-2/RB-3 se resuelven en el servidor) y degrada con claridad cuando el canal en tiempo real cae. |
 
 ---
 
@@ -41,7 +41,7 @@ El **panel de administración queda fuera**: es el Slice 10. La app se crea como
 - Reserva con seña y apertura del checkout de Mercado Pago.
 - Comprobante QR/texto y su presentación para validación en el local.
 - Identificadores estables de UI (`Semantics(identifier:)` / `ValueKey`) en todo campo, botón y tarjeta.
-- Suite de tests de widgets y notifiers, más flujos E2E de humo con Maestro.
+- Suite de tests de widgets y notifiers, más flujos E2E de humo con Playwright.
 
 ### 2.2 Excluido (o diferido)
 
@@ -69,8 +69,8 @@ El **panel de administración queda fuera**: es el Slice 10. La app se crea como
 | **D-09.10 — Centro de búsqueda** | Centro fijo por defecto en CABA, configurable en `core/config`; el puerto queda listo para `geolocator` | Permite desarrollar y probar sin permisos de ubicación; el día que se agregue el plugin no cambia el flujo |
 | **D-09.11 — Entorno** | `API_BASE_URL` y `HUB_URL` por `--dart-define`; default `http://10.0.2.2:8080` (emulador Android) y `http://localhost:8080` (iOS/desktop) | Sin URL hardcodeada en código; el mismo binario apunta a local, staging o producción |
 | **D-09.12 — Regla de negocio fuera del cliente** | El cliente **nunca** confirma una reserva ni habilita la atención: solo refleja lo que el servidor devuelve | RB-1 y RB-3 se resuelven en el backend; duplicarlas en el cliente crearía una segunda verdad |
-| **D-09.13 — Identificadores para E2E** | Todo campo de texto, botón principal y tarjeta lleva `Semantics(identifier: '...')` o `ValueKey` estable | Maestro debe interactuar sin depender de textos frágiles que cambian con el copy |
-| **D-09.14 — Maestro** | Carpeta `e2e/` en la raíz del proyecto Flutter con `e2e/smoke_test.yaml` | Verifica que la app arranca y navega al login sin depender de datos del backend |
+| **D-09.13 — Identificadores para E2E** | Todo campo de texto, botón principal y tarjeta lleva `Semantics(identifier: '...')` o `ValueKey` estable | Playwright debe interactuar sin depender de textos frágiles que cambian con el copy |
+| **D-09.14 — Playwright** | Proyecto `E2E/` en la raíz del repo con `playwright.config.ts` apuntando a `http://localhost:8081` | Verifica que la app arranca y navega al login sin depender de datos del backend |
 
 ## 4. Estructura (nuevos)
 
@@ -110,7 +110,7 @@ SRC/FRONTEND/wash_points_app/
       reserva/{data,domain,presentation}
       comprobante/{data,domain,presentation}
   test/                             # espejo de lib/
-  e2e/smoke_test.yaml
+  E2E/playwright.config.ts   # proyecto Playwright, en la raíz del repo
   analysis_options.yaml
   pubspec.yaml
 ```
@@ -176,7 +176,7 @@ Los contratos de reserva y comprobante se confirmaron leyendo el backend en T-95
 |---|-------|--------|
 | **T-90** | Redactar y aprobar esta spec | Documento aprobado; decisiones D-09.1…D-09.14 y CA-S9.1…CA-S9.15 trazables |
 | **T-91** | Scaffolding: `flutter create`, dependencias, `analysis_options` estricto, `core/config`, `core/red`, `core/sesion`, `app/`, tema y placeholder de inicio; `.gitignore` | `flutter pub get` + `flutter analyze` limpios; `flutter test` verde |
-| **T-91b** | Setup de **Maestro**: carpeta `e2e/` y `e2e/smoke_test.yaml` (arranque → login visible) | El flujo de humo corre contra un build de debug |
+| **T-91b** | Setup de **Playwright**: proyecto `E2E/` con `playwright.config.ts` y el smoke de arranque → login visible | El flujo corre contra la web del compose, sin datos del backend |
 | **T-92** | Core/Auth: login, registro cliente y administrador, restauración de sesión, router con redirect (cliente → `/`, administrador → `/admin-placeholder`), placeholder de administrador con cerrar sesión, mapeo de errores | CA-S9.2…CA-S9.8 |
 | **T-93** | Búsqueda: repositorio, provider, pantalla con `MapaPlaceholder` y lista ordenada, estados vacío/error/403 | CA-S9.9…CA-S9.11 |
 | **T-94** | Disponibilidad en tiempo real: canal SignalR, snapshot, reconexión con backoff, banner de degradación | CA-S9.12…CA-S9.13 |
@@ -203,7 +203,7 @@ flutter analyze
 flutter test
 flutter test test/features/autenticacion
 flutter test test/features/busqueda
-maestro test e2e/smoke_test.yaml
+npx playwright test --project=desktop-admin
 ```
 
 La evidencia de cada tarea se adjunta como comando + salida. Un test que no falla al romper la regla que cubre no cuenta.
@@ -216,7 +216,7 @@ La evidencia de cada tarea se adjunta como comando + salida. Un test que no fall
 | `signalr_netcore` puede quedar desalineado con el hub de ASP.NET Core | Verificar la API con `ctx7` antes de T-94; si falla, el canal se aísla detrás de `CanalTiempoReal` |
 | Sin refresh token la sesión se corta en medio de una reserva | El `401` se maneja como estado de primera clase y la reserva se reanuda desde el inicio |
 | Emulador sin acceso a `localhost` | Default `10.0.2.2` y URL por `--dart-define` |
-| Maestro depende de identificadores estables | La convención de §7 es parte del criterio de aceptación de cada pantalla |
+| Playwright depende de identificadores estables | La convención de §7 es parte del criterio de aceptación de cada pantalla |
 
 ## 10. Preguntas abiertas
 

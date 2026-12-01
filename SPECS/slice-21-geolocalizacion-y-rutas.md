@@ -799,7 +799,7 @@ Future<void> buscarPorTexto(String texto);
 `reintentar()`/`ampliarRadio()`, y `ampliarRadio()` en modo `nombre` **no** se
 ofrece en la UI (D-21.17). El `Semantics.identifier` del campo no cambia
 (`campo_direccion`): cambia sólo la etiqueta visible, para no romper los flujos
-de Maestro.
+de Playwright.
 
 ## 5. Casos de aceptación
 

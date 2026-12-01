@@ -396,7 +396,7 @@ class _Resultado extends StatelessWidget {
       '${valor.hour.toString().padLeft(2, '0')}:'
       '${valor.minute.toString().padLeft(2, '0')}';
 
-  /// Una línea de detalle; la `clave` es la que usan los tests y Maestro.
+  /// Una línea de detalle; la `clave` es la que usan los tests y el E2E.
   Widget _dato(String clave, String texto) => Padding(
     padding: const EdgeInsets.only(top: 4),
     child: Text(texto, key: ValueKey<String>(clave)),

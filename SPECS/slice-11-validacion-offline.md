@@ -195,7 +195,7 @@ presentation/validar/
 | **T-111** | Reconciliación automática y manual, con guarda de concurrencia | CA-S11.4, CA-S11.5, D-11.10, D-11.11 |
 | **T-112** | Banner y «Reconciliar ahora» en agenda y Validar; borrado de caché al cerrar sesión | CA-S11.6, CA-S11.13 |
 | **T-113** | Test de integración .NET del invariante RB-1 en `vigentes` | CA-S11.12 |
-| **T-114** | Flujo Maestro `e2e/panel_admin_offline.yaml` (redactado; ejecución diferida como T-114b) | CA-S11.2, CA-S11.4, CA-S11.6 |
+| **T-114** | Flujo Playwright `E2E/tests/admin-offline.spec.ts` (pendiente; ejecución diferida como T-114b) | CA-S11.2, CA-S11.4, CA-S11.6 |
 | **T-115** | Cierre: `flutter analyze`, suite completa, `AGENTS.md` §5.6 con las dependencias nuevas | `AGENTS.md` §5.6 |
 
 ---
@@ -243,7 +243,7 @@ T-105…T-115 completadas. El panel valida comprobantes con y sin red, y el serv
 | T-111 | Reconciliación manual y automática, con guarda de concurrencia sincrónica |
 | T-112 | `BannerCanjesPendientes` en agenda y Validar; borrado de caché al cerrar sesión |
 | T-113 | Test de integración .NET del invariante RB-1 y corrección de `VigentesComprobanteServicio` |
-| T-114 | `e2e/panel_admin_offline.yaml` (ejecución diferida, T-114b) |
+| T-114 | `E2E/tests/admin-offline.spec.ts` (ejecución diferida, T-114b) |
 | T-115 | Este cierre y `AGENTS.md` §5.6.1 |
 
 **Evidencia de verificación**
@@ -263,5 +263,5 @@ Los 254 tests de Flutter incluyen los 20 vectores dorados del codec, los 9 de `r
 
 **Pendiente**
 
-- **T-114b** — ejecución de Maestro: la herramienta no puede alternar la red del dispositivo, así que el flujo tiene dos compuertas manuales (modo avión) y necesita credenciales reales.
+- **T-114b** — ejecución del flujo offline: Playwright puede alternar la red con `context.setOffline(true)`, así que ya no hacen falta compuertas manuales de modo avión; sigue requiriendo credenciales reales y un comprobante vigente.
 - Escaneo con cámara, reintentos con backoff, cifrado de la cola y sincronización multi-dispositivo (§8).

@@ -1,0 +1,13 @@
+# Dependencias y artefactos de Playwright.
+node_modules/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Sesiones y credenciales locales de las pruebas.
+.auth/
+.env
+.env.*.local
+
+*.log

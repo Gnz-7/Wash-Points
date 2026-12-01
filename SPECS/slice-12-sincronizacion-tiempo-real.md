@@ -265,7 +265,7 @@ abstract final class PoliticaReconexion {
 | **T-123** | Test de arquitectura de la importación única de `signalr_netcore` | CA-S12.9 |
 | **T-124** | Chore de la clave AES (§8) | CA-S12.13 |
 | **T-125** | Saneamiento documental: `ARCHITECTURE.md` §10.4 y §10.7, `AGENTS.md` §5.5, `REQUIREMENTS/README.md` §4 | CA-S12.14 |
-| **T-126** | Maestro `e2e/tiempo_real.yaml`, diferido como T-126b (Maestro no puede simular dos clientes ni alternar la red) | — |
+| **T-126** | Flujo Playwright `E2E/tests/admin-tiempo-real.spec.ts`, diferido como T-126b (requiere dos contextos de navegador y el stack arriba) | — |
 | **T-127** | Cierre: `flutter analyze`, `flutter test`, `dotnet test`, `AGENTS.md` §5.6, estado del slice | DoD |
 
 ### Identificadores nuevos
@@ -347,7 +347,7 @@ Sigue abierto y sin slice asignado:
 | T-123 | `importacion_unica_test.dart`: sólo `conector_signalr.dart` importa `signalr_netcore` |
 | T-124 | Clave AES fuera del repositorio (User Secrets / `Comprobantes__ClaveCifrado`) |
 | T-125 | `ARCHITECTURE.md` §10.4/§10.7, `AGENTS.md` §5.5 y `REQUIREMENTS/README.md` §4 saneados |
-| T-126 | Diferida como T-126b: Maestro exige dispositivo, credenciales reales y alternar el modo avión a mano |
+| T-126 | Diferida como T-126b: exige el stack arriba (`http://localhost:8081`) y dos contextos de navegador para simular operador y cliente |
 | T-127 | Cierre: verificación integral y documentación |
 
 Evidencia de la verificación de cierre:

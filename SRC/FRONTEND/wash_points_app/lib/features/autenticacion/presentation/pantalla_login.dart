@@ -10,7 +10,7 @@ import 'autenticacion_notifier.dart';
 /// Login del cliente y del administrador (T-92, CA-S9.2/CA-S9.7).
 ///
 /// No navega a mano: al publicarse la sesión, el router redirige al inicio del
-/// rol (D-09.8). Los identificadores son estables para Maestro (D-09.13).
+/// rol (D-09.8). Los identificadores son estables para el E2E (D-09.13).
 class PantallaLogin extends ConsumerStatefulWidget {
   const PantallaLogin({super.key});
 

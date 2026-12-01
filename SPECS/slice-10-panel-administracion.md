@@ -1,6 +1,6 @@
 # Slice 10 — Panel de administración (Flutter)
 
-> **Para agentes implementadores:** este documento es **spec + plan en un único archivo**. Recorrer las tareas T-97…T-104 en orden; cada tarea de implementación abre con la prueba que debe fallar primero (`flutter test` o flujo Maestro).
+> **Para agentes implementadores:** este documento es **spec + plan en un único archivo**. Recorrer las tareas T-97…T-104 en orden; cada tarea de implementación abre con la prueba que debe fallar primero (`flutter test` o flujo Playwright).
 >
 > Basado en `OVERVIEW.md` §3 (actores), §4.2 (módulo de administración) y §4.3 (RB-2/RB-3), en `DOCS/ARCHITECTURE.md` §7.1 (sesión y claims) y en los contratos ya publicados por los slices 01-09. El backend del panel **ya está implementado**: este slice es casi enteramente frontend.
 
@@ -9,7 +9,7 @@
 | **Rol ejecutor** | `frontend` (§2.3) + `qa` (§2.6); `architect` para T-97 |
 | **Estado** | Completado — T-97…T-104 (2026-10-31) |
 | **Objetivo** | Dar al dueño del lavadero una app operativa: agenda del día con acciones sobre cada turno, gestión de puestos, registro de demanda espontánea, métricas de capacidad e ingresos, y validación de arribo por comprobante. |
-| **Criterio de cierre** | CA-S10.1…CA-S10.15 con evidencia ejecutable (`flutter analyze`, `flutter test`, flujo Maestro); ninguna regla de negocio se duplica en el cliente (RB-1/RB-2/RB-3 se resuelven en el servidor). |
+| **Criterio de cierre** | CA-S10.1…CA-S10.15 con evidencia ejecutable (`flutter analyze`, `flutter test`, flujo Playwright); ninguna regla de negocio se duplica en el cliente (RB-1/RB-2/RB-3 se resuelven en el servidor). |
 
 ---
 
@@ -40,7 +40,7 @@ Los cinco escriben sobre la **misma** fuente de verdad de ocupación que la app 
 - Métricas del día: capacidad, las tres magnitudes de dinero **separadas** y ocupación por puesto.
 - Validación de arribo por entrada manual del código (QR o código de respaldo) detrás de un puerto.
 - Identificadores estables (`Semantics(identifier:)` / `ValueKey`) en todo campo, botón y tarjeta.
-- Tests de notifiers, repositorios y widgets, más un flujo Maestro del panel.
+- Tests de notifiers, repositorios y widgets, más un flujo Playwright del panel.
 
 ### 2.2 Excluido (o diferido)
 
@@ -63,7 +63,7 @@ Los cinco escriben sobre la **misma** fuente de verdad de ocupación que la app 
 | **D-10.6 — Dinero** | `senasCobradas`, `facturadoTotal` y `facturadoMostrador` se muestran **separados y rotulados, nunca sumados** | La seña es un adelanto y el facturado es servicio entregado (CA-8.2); sumarlos inventaría un ingreso que no existe |
 | **D-10.7 — Validación de arribo** | Entrada manual/pegado del código detrás del puerto `LectorComprobante` | Sin cámara no hay permisos ni dependencias nativas; el puerto deja el escaneo como reemplazo de una sola implementación |
 | **D-10.8 — Errores** | Todo código del backend se mapea a `ApiException.mensaje` en español | Ningún texto crudo del backend llega a la pantalla; el mapeo vive en `core/errores` y no en cada pantalla |
-| **D-10.9 — Identificadores** | `campo_*`, `boton_*`, `tarjeta_turno_<id>`, `tarjeta_puesto_<id>`, `opcion_puesto_<id>`, `estado_*` | Maestro debe operar el panel sin depender de textos que cambian con el copy |
+| **D-10.9 — Identificadores** | `campo_*`, `boton_*`, `tarjeta_turno_<id>`, `tarjeta_puesto_<id>`, `opcion_puesto_<id>`, `estado_*` | Playwright debe operar el panel sin depender de textos que cambian con el copy |
 
 ## 4. Estructura (nuevos)
 
@@ -155,7 +155,7 @@ Se agregan a `CodigoError` los que faltan: `puestoYaExiste`, `puestoNoEncontrado
 - **CA-S10.12** — La ocupación se muestra por puesto con su tasa, usando solo widgets nativos (sin librerías de charts).
 - **CA-S10.13** — Validar un comprobante válido muestra el turno habilitado; un comprobante ya utilizado, impago o vencido se distingue con su mensaje propio (RB-3).
 - **CA-S10.14** — Ningún texto crudo del backend llega a la pantalla: todo error se muestra desde `ApiException.mensaje`.
-- **CA-S10.15** — El flujo Maestro del panel recorre login de administrador → agenda → validar sin depender de textos frágiles.
+- **CA-S10.15** — El flujo Playwright del panel recorre login de administrador → agenda → validar sin depender de textos frágiles.
 
 ## 7. Tareas
 
@@ -168,7 +168,7 @@ Se agregan a `CodigoError` los que faltan: `puestoYaExiste`, `puestoNoEncontrado
 | **T-101** | Demanda espontánea: diálogo con puesto, tipo de lavado e inicio; conflictos de slot | CA-S10.10 |
 | **T-102** | Métricas: resumen del día y ocupación por puesto con widgets nativos | CA-S10.11, CA-S10.12 |
 | **T-103** | Validación de arribo: puerto `LectorComprobante`, notifier y pantalla con los cinco resultados | CA-S10.13, CA-S10.14 |
-| **T-104** | E2E Maestro del panel y cierre del slice | CA-S10.15 |
+| **T-104** | E2E Playwright del panel y cierre del slice | CA-S10.15 |
 
 ### Convención de identificadores (obligatoria desde T-98)
 
@@ -194,7 +194,7 @@ flutter pub get
 flutter analyze
 flutter test
 flutter test test/features/panel
-maestro test e2e/panel_admin_test.yaml
+npx playwright test --project=desktop-admin
 ```
 
 Al cierre del slice, desde la raíz del repo:
@@ -239,7 +239,7 @@ T-97…T-104 completadas. El panel del administrador reemplaza al placeholder y 
 | T-101 | Demanda espontánea desde la agenda, reutilizando el catálogo y refrescando la agenda tras el 201 |
 | T-102 | Métricas del día con las tres magnitudes de dinero separadas (D-10.6) y ocupación por puesto con widgets nativos |
 | T-103 | Validación de arribo (RB-3): puerto `LectorComprobante`, `404/409/410` modelados como resultados de negocio y mensajes desde `ApiException` |
-| T-104 | Flujo Maestro `e2e/panel_admin_test.yaml` (ejecución diferida) y cierre |
+| T-104 | Flujo Playwright `E2E/tests/admin-validar.spec.ts` (ejecución diferida) y cierre |
 
 **Verificación final**
 
@@ -251,7 +251,7 @@ flutter test      # 160 tests en verde (94 del panel)
 
 **Qué queda pendiente, y por qué**
 
-- **T-104b — ejecución de Maestro:** el flujo está redactado pero no se corrió; requiere un administrador real y un comprobante vigente en el dispositivo.
+- **T-104b — ejecución de Playwright:** el flujo está redactado pero no se corrió; requiere un administrador real y un comprobante vigente en el dispositivo.
 - **Tiempo real de agenda (D-10.4):** sigue siendo polling; cuando exista un hub de agenda cambia el notifier, no la UI.
 - **Canje offline completo:** `vigentes` y `reconciliar` ya se consumen, pero la cola local con reintentos no forma parte de este slice.
 - **Escaneo con cámara:** el puerto `LectorComprobante` lo admite sin tocar el flujo.

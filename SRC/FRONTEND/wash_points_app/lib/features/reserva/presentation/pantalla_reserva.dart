@@ -19,7 +19,7 @@ import 'reserva_notifier.dart';
 /// exacto del slot elegido. No calcula anticipación, horizonte, horarios ni
 /// compatibilidad: pinta lo que `GET /slots` oferta (D-09.12, D-17.12).
 ///
-/// Identificadores estables para Maestro: `pantalla_reserva`,
+/// Identificadores estables para el E2E: `pantalla_reserva`,
 /// `opcion_puesto_<id>`, `opcion_tipo_<id>`, `opcion_fecha_<yyyyMMdd>`,
 /// `opcion_slot_<HHmm>`, `boton_confirmar_reserva`, `estado_esperando_pago`,
 /// `boton_abrir_checkout`, `boton_verificar_pago`, `aviso_pago_automatico`,
