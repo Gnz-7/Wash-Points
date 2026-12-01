@@ -381,11 +381,34 @@ class _Resultado extends StatelessWidget {
 
   final ResultadoValidacion resultado;
 
+  /// Horario del turno en hora local, o `null` si el servidor no lo mandó.
+  String? _horario(DetalleTurnoValidado detalle) {
+    final desde = detalle.desde?.toLocal();
+    final hasta = detalle.hasta?.toLocal();
+    if (desde == null || hasta == null) {
+      return null;
+    }
+
+    return '${_hora(desde)} - ${_hora(hasta)}';
+  }
+
+  String _hora(DateTime valor) =>
+      '${valor.hour.toString().padLeft(2, '0')}:'
+      '${valor.minute.toString().padLeft(2, '0')}';
+
+  /// Una línea de detalle; la `clave` es la que usan los tests y Maestro.
+  Widget _dato(String clave, String texto) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Text(texto, key: ValueKey<String>(clave)),
+  );
+
   @override
   Widget build(BuildContext context) {
     final esquema = Theme.of(context).colorScheme;
     final correcto = resultado.habilitado;
     final color = correcto ? const Color(0xFF059669) : esquema.error;
+    final detalle = resultado.detalle;
+    final horario = detalle == null ? null : _horario(detalle);
 
     final titulo = switch (resultado.tipo) {
       TipoResultadoValidacion.canjeado => 'Turno habilitado',
@@ -432,12 +455,33 @@ class _Resultado extends StatelessWidget {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  if (resultado.turnoId != null) ...<Widget>[
+                  if (detalle != null) ...<Widget>[
                     const SizedBox(height: 8),
-                    Text('Turno: ${resultado.turnoId}'),
+                    _dato('resultado_cliente', 'Cliente: ${detalle.cliente}'),
+                    _dato(
+                      'resultado_servicio',
+                      'Servicio: ${detalle.servicio}',
+                    ),
+                    _dato('resultado_puesto', 'Puesto: ${detalle.puesto}'),
+                    if (horario != null)
+                      _dato('resultado_horario', 'Horario: $horario'),
+                    _dato('resultado_sena', 'Seña: ${detalle.sena.legible}'),
+                  ] else ...<Widget>[
+                    if (resultado.turnoId != null) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Text('Turno: ${resultado.turnoId}'),
+                    ],
+                    if (resultado.estado != null)
+                      Text('Estado: ${resultado.estado}'),
+                    if (correcto) ...<Widget>[
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Canje sin conexión: los datos del turno se '
+                        'sincronizan al reconectar.',
+                        key: ValueKey('resultado_sin_detalle'),
+                      ),
+                    ],
                   ],
-                  if (resultado.estado != null)
-                    Text('Estado: ${resultado.estado}'),
                   if (resultado.mensaje != null) ...<Widget>[
                     const SizedBox(height: 8),
                     Text(resultado.mensaje!),

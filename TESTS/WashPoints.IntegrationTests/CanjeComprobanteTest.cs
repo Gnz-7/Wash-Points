@@ -151,6 +151,40 @@ public sealed class CanjeComprobanteTest : IClassFixture<ContenedorPostgres>, ID
     }
 
     [Fact]
+    public async Task ElCanjeDevuelveElDetalleLegibleDelTurno()
+    {
+        var semilla = await SembrarAsync();
+        using var api = CrearApi();
+        using var cliente = api.CreateClient();
+
+        var respuesta = await ValidarAsync(cliente, semilla.LavaderoId, semilla.Qr);
+
+        Assert.Equal(HttpStatusCode.OK, respuesta.StatusCode);
+
+        var cuerpo = await respuesta.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("canjeado", cuerpo.GetProperty("resultado").GetString());
+        Assert.Equal("en_curso", cuerpo.GetProperty("estado").GetString());
+
+        var detalle = cuerpo.GetProperty("detalle");
+        Assert.Equal("app", detalle.GetProperty("origen").GetString());
+        Assert.Equal("Cliente Canje", detalle.GetProperty("cliente").GetString());
+        Assert.False(detalle.GetProperty("esMostrador").GetBoolean());
+        Assert.Equal("Exterior", detalle.GetProperty("servicio").GetString());
+        Assert.Equal("Puesto 1", detalle.GetProperty("puesto").GetString());
+        Assert.Equal(
+            new DateTime(2026, 10, 10, 10, 0, 0, DateTimeKind.Utc),
+            detalle.GetProperty("desde").GetDateTime());
+        Assert.Equal(
+            new DateTime(2026, 10, 10, 10, 30, 0, DateTimeKind.Utc),
+            detalle.GetProperty("hasta").GetDateTime());
+
+        var sena = detalle.GetProperty("sena");
+        Assert.Equal(3000m, sena.GetProperty("monto").GetDecimal());
+        Assert.Equal("mercadopago", sena.GetProperty("medio").GetString());
+        Assert.Equal("cliente", sena.GetProperty("canal").GetString());
+    }
+
+    [Fact]
     public async Task UnComprobanteYaUsadoDevuelve409SinCambiarElEstado()
     {
         var semilla = await SembrarAsync();

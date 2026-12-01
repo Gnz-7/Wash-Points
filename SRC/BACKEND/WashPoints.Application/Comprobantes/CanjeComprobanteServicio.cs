@@ -5,7 +5,19 @@ using WashPoints.Domain.Turnos;
 namespace WashPoints.Application.Comprobantes;
 
 /// <summary>Resultado de un canje exitoso.</summary>
-public sealed record ResultadoCanje(Guid TurnoId, EstadoTurno Estado, DateTime UsadoEn);
+/// <param name="TurnoId">Turno que el comprobante habilitó.</param>
+/// <param name="Estado">Estado en el que quedó el turno (<c>en_curso</c>).</param>
+/// <param name="UsadoEn">Momento del canje.</param>
+/// <param name="Detalle">
+/// Datos legibles para el operario (cliente, servicio, puesto, horario y seña).
+/// <c>null</c> cuando no se pudo leer: el canje ya está commiteado igual y el
+/// panel degrada al mensaje mínimo.
+/// </param>
+public sealed record ResultadoCanje(
+    Guid TurnoId,
+    EstadoTurno Estado,
+    DateTime UsadoEn,
+    DetalleTurnoValidado? Detalle);
 
 /// <summary>
 /// Canje online del comprobante en destino (SPECS/slice-02 T-28; RB-3, US-A02/US-A04).
@@ -26,6 +38,7 @@ public sealed class CanjeComprobanteServicio
     private readonly IGeneradorComprobante _generador;
     private readonly IUnidadDeTrabajo _unidadDeTrabajo;
     private readonly IOutbox _outbox;
+    private readonly IDetalleTurnoValidadoConsulta _detalles;
     private readonly TimeProvider _reloj;
 
     public CanjeComprobanteServicio(
@@ -34,6 +47,7 @@ public sealed class CanjeComprobanteServicio
         IGeneradorComprobante generador,
         IUnidadDeTrabajo unidadDeTrabajo,
         IOutbox outbox,
+        IDetalleTurnoValidadoConsulta detalles,
         TimeProvider reloj)
     {
         _turnos = turnos;
@@ -41,6 +55,7 @@ public sealed class CanjeComprobanteServicio
         _generador = generador;
         _unidadDeTrabajo = unidadDeTrabajo;
         _outbox = outbox;
+        _detalles = detalles;
         _reloj = reloj;
     }
 
@@ -117,7 +132,12 @@ public sealed class CanjeComprobanteServicio
 
             await _turnos.GuardarAsync(token_cancelacion);
 
-            return new ResultadoCanje(turno.Id, turno.Estado, ahora);
+            // Después del commit: el canje ya está aplicado y esta lectura sólo
+            // arma lo que el operario necesita leer (nombre, servicio, puesto,
+            // horario y medio de la seña).
+            var detalle = await _detalles.ObtenerAsync(turno.Id, token_cancelacion);
+
+            return new ResultadoCanje(turno.Id, turno.Estado, ahora, detalle);
         }, ct);
     }
 

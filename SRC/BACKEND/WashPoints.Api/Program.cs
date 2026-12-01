@@ -83,6 +83,8 @@ builder.Services.AddScoped<ITipoLavadoRepositorio, TipoLavadoRepositorio>();
 // Horarios de atención y compatibilidad puesto ↔ tipo (slice-17, R-1 y R-4).
 builder.Services.AddScoped<IHorarioRepositorio, HorarioRepositorio>();
 builder.Services.AddScoped<IConsultaAgenda, ConsultaAgenda>();
+// Detalle legible del turno que devuelve el canje del comprobante (RB-3).
+builder.Services.AddScoped<IDetalleTurnoValidadoConsulta, DetalleTurnoValidadoConsulta>();
 builder.Services.AddScoped<GestionPuestosServicio>();
 builder.Services.AddScoped<GestionHorariosServicio>();
 builder.Services.AddScoped<ServicioSlots>();
@@ -1025,8 +1027,31 @@ app.MapPost("/api/lavaderos/{id:guid}/comprobantes/validar", async (
         {
             resultado = "canjeado",
             turnoId = resultado.TurnoId,
-            estado = "en_curso",
+            estado = EstadoAJson(resultado.Estado),
             usadoEn = resultado.UsadoEn,
+            detalle = resultado.Detalle is null ? null : new
+            {
+                origen = resultado.Detalle.Origen,
+                cliente = resultado.Detalle.Cliente,
+                esMostrador = resultado.Detalle.EsMostrador,
+                servicio = resultado.Detalle.Servicio,
+                puesto = resultado.Detalle.Puesto,
+                desde = resultado.Detalle.DesdeUtc,
+                hasta = resultado.Detalle.HastaUtc,
+                sena = new
+                {
+                    monto = resultado.Detalle.Sena.Monto,
+                    medio = resultado.Detalle.Sena.Medio switch
+                    {
+                        MedioSenaValidada.Efectivo => "efectivo",
+                        MedioSenaValidada.MercadoPago => "mercadopago",
+                        _ => "sin_sena",
+                    },
+                    canal = resultado.Detalle.Sena.Canal == CanalSena.Mostrador
+                        ? "mostrador"
+                        : "cliente",
+                },
+            },
         });
     }
     catch (ComprobanteInvalidoException)

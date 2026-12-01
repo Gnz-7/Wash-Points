@@ -48,6 +48,72 @@ void main() {
     expect(repositorio.validados.single, 'ABCD1234');
   });
 
+  testWidgets('el canje en línea muestra los datos legibles del turno',
+      (tester) async {
+    final repositorio = RepositorioValidacionFalso(
+      resultado: ResultadoValidacion(
+        tipo: TipoResultadoValidacion.canjeado,
+        turnoId: 'turno-10',
+        estado: 'en_curso',
+        detalle: DetalleTurnoValidado(
+          cliente: 'Cliente en mostrador (Espontáneo)',
+          servicio: 'Lavado básico',
+          puesto: 'Puesto 1',
+          origen: 'espontanea',
+          esMostrador: true,
+          desde: DateTime.utc(2026, 10, 10, 10),
+          hasta: DateTime.utc(2026, 10, 10, 10, 30),
+          sena: const SenaValidada(
+            monto: 1000,
+            medio: MedioSenaValidada.efectivo,
+            canal: CanalSena.mostrador,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(_app(repositorio));
+    await tester.pumpAndSettle();
+
+    await _validar(tester, 'abcd1234');
+
+    expect(find.byKey(const ValueKey('resultado_canjeado')), findsOneWidget);
+    expect(
+      find.text('Cliente: Cliente en mostrador (Espontáneo)'),
+      findsOneWidget,
+    );
+    expect(find.text('Servicio: Lavado básico'), findsOneWidget);
+    expect(find.text('Puesto: Puesto 1'), findsOneWidget);
+    expect(find.byKey(const ValueKey('resultado_horario')), findsOneWidget);
+    expect(find.text('Seña: Efectivo (Mostrador)'), findsOneWidget);
+    expect(find.textContaining('Turno: '), findsNothing);
+    expect(find.byKey(const ValueKey('resultado_sin_detalle')), findsNothing);
+  });
+
+  testWidgets('sin detalle avisa que los datos llegan al reconectar',
+      (tester) async {
+    final repositorio = RepositorioValidacionFalso(
+      resultado: const ResultadoValidacion(
+        tipo: TipoResultadoValidacion.canjeadoOffline,
+        turnoId: 'turno-10',
+        estado: 'en_curso',
+      ),
+    );
+    await tester.pumpWidget(_app(repositorio));
+    await tester.pumpAndSettle();
+
+    await _validar(tester, 'abcd1234');
+
+    expect(
+      find.byKey(const ValueKey('resultado_canjeado_offline')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('resultado_sin_detalle')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Seña: '), findsNothing);
+  });
+
   testWidgets('un comprobante ya utilizado se informa', (tester) async {
     await tester.pumpWidget(
       _app(
