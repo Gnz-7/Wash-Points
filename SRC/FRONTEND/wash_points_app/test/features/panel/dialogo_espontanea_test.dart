@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wash_points_app/core/errores/api_exception.dart';
+import 'package:wash_points_app/core/tiempo_real/evento_tiempo_real.dart';
+import 'package:wash_points_app/core/tiempo_real/tiempo_real_notifier.dart';
 import 'package:wash_points_app/features/panel/domain/estado_turno_agenda.dart';
 import 'package:wash_points_app/features/panel/domain/turno_espontaneo.dart';
 import 'package:wash_points_app/features/panel/presentation/agenda/agenda_notifier.dart';
@@ -46,6 +50,7 @@ Widget _app(
   CatalogoLavadero? catalogo,
   Duration? sondeo,
   GrillaSlots? grilla,
+  Stream<EventoTiempoReal>? eventos,
 }) =>
     ProviderScope(
       overrides: <Override>[
@@ -58,6 +63,8 @@ Widget _app(
         ),
         lavaderoActualProvider.overrideWithValue('lavadero-5'),
         if (sondeo != null) sondeoEspontaneaProvider.overrideWithValue(sondeo),
+        if (eventos != null)
+          eventosTiempoRealProvider.overrideWithValue(eventos),
       ],
       child: MaterialApp(
         home: Scaffold(
@@ -80,13 +87,36 @@ Future<void> _abrir(
   CatalogoLavadero? catalogo,
   Duration? sondeo,
   GrillaSlots? grilla,
+  Stream<EventoTiempoReal>? eventos,
 }) async {
   await tester.pumpWidget(
-    _app(agenda, catalogo: catalogo, sondeo: sondeo, grilla: grilla),
+    _app(
+      agenda,
+      catalogo: catalogo,
+      sondeo: sondeo,
+      grilla: grilla,
+      eventos: eventos,
+    ),
   );
   await tester.tap(find.text('abrir'));
   await tester.pumpAndSettle();
 }
+
+/// Evento del hub, ya mapeado como lo entrega `ConectorSignalR`.
+EventoTiempoReal _eventoAgenda(
+  String turnoId, {
+  String tipo = 'agenda_actualizada',
+}) =>
+    EventoTiempoReal(
+      tipo: tipo,
+      lavaderoId: 'lavadero-5',
+      turnoId: turnoId,
+      puestoId: 'p1',
+      origen: 'espontanea',
+      estado: 'confirmado',
+      desdeUtc: DateTime.utc(2026, 10, 31, 10),
+      hastaUtc: DateTime.utc(2026, 10, 31, 10, 40),
+    );
 
 Future<void> _elegir(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('opcion_puesto_p1')));
@@ -232,5 +262,159 @@ void main() {
     expect(find.byKey(const ValueKey('qr_pago_sena')), findsNothing);
     expect(find.byKey(const ValueKey('qr_comprobante')), findsOneWidget);
     expect(find.text('ABC123'), findsOneWidget);
+  });
+
+  testWidgets('con el pago pendiente el botón Cancelar deshace el alta',
+      (tester) async {
+    final agenda = RepositorioAgendaFalso(espontaneaDevuelta: _pendiente);
+    await _abrir(tester, agenda);
+    await _elegir(tester);
+
+    await tester.tap(find.byKey(const ValueKey('opcion_cobro_mercadopago')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('boton_confirmar_espontanea')));
+    await tester.pumpAndSettle();
+
+    final cancelar = tester.widget<TextButton>(
+      find.byKey(const ValueKey('boton_cancelar_espontanea')),
+    );
+    expect(cancelar.onPressed, isNotNull, reason: 'pendiente de pago');
+
+    await tester.tap(find.byKey(const ValueKey('boton_cancelar_espontanea')));
+    await tester.pumpAndSettle();
+
+    expect(agenda.acciones, contains('cancelar:turno-10'));
+    expect(find.byType(DialogoEspontanea), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('boton_confirmar_espontanea')),
+      findsOneWidget,
+      reason: 'vuelve al formulario sin cerrar el modal',
+    );
+    expect(find.byKey(const ValueKey('qr_pago_sena')), findsNothing);
+  });
+
+  testWidgets('con el turno ya cobrado el botón Cancelar queda deshabilitado',
+      (tester) async {
+    final agenda = RepositorioAgendaFalso(comprobanteDevuelto: _comprobante);
+    await _abrir(tester, agenda);
+    await _elegir(tester);
+
+    await tester.tap(find.byKey(const ValueKey('boton_confirmar_espontanea')));
+    await tester.pumpAndSettle();
+
+    final cancelar = tester.widget<TextButton>(
+      find.byKey(const ValueKey('boton_cancelar_espontanea')),
+    );
+    expect(cancelar.onPressed, isNull, reason: 'ya hay seña cobrada');
+    expect(find.byKey(const ValueKey('qr_comprobante')), findsOneWidget);
+  });
+
+  testWidgets('un evento de agenda adelanta el comprobante sin esperar el tick',
+      (tester) async {
+    final eventos = StreamController<EventoTiempoReal>.broadcast();
+    addTearDown(eventos.close);
+
+    final agenda = RepositorioAgendaFalso(
+      espontaneaDevuelta: _pendiente,
+      estadoSondeo: EstadoTurnoAgenda.confirmado,
+      comprobanteDevuelto: _comprobante,
+    );
+    await _abrir(
+      tester,
+      agenda,
+      // Cinco minutos: si el comprobante aparece es por el evento, no por el
+      // timer de respaldo.
+      sondeo: const Duration(minutes: 5),
+      eventos: eventos.stream,
+    );
+    await _elegir(tester);
+    await tester.tap(find.byKey(const ValueKey('opcion_cobro_mercadopago')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('boton_confirmar_espontanea')));
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('qr_pago_sena')), findsOneWidget);
+    expect(agenda.sondeos, 0, reason: 'el período del sondeo todavía no venció');
+
+    eventos.add(_eventoAgenda('turno-10'));
+    await tester.pumpAndSettle();
+
+    expect(agenda.sondeos, 1);
+    expect(agenda.estadosConsultados.single, 'turno-10');
+    expect(find.byKey(const ValueKey('qr_pago_sena')), findsNothing);
+    expect(find.byKey(const ValueKey('qr_comprobante')), findsOneWidget);
+  });
+
+  testWidgets('ignora los eventos de otro turno y los de disponibilidad',
+      (tester) async {
+    final eventos = StreamController<EventoTiempoReal>.broadcast();
+    addTearDown(eventos.close);
+
+    final agenda = RepositorioAgendaFalso(
+      espontaneaDevuelta: _pendiente,
+      estadoSondeo: EstadoTurnoAgenda.confirmado,
+      comprobanteDevuelto: _comprobante,
+    );
+    await _abrir(
+      tester,
+      agenda,
+      sondeo: const Duration(minutes: 5),
+      eventos: eventos.stream,
+    );
+    await _elegir(tester);
+    await tester.tap(find.byKey(const ValueKey('opcion_cobro_mercadopago')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('boton_confirmar_espontanea')));
+    await tester.pump();
+
+    eventos.add(_eventoAgenda('otro-turno'));
+    eventos.add(_eventoAgenda('turno-10', tipo: 'disponibilidad_actualizada'));
+    await tester.pumpAndSettle();
+
+    expect(agenda.sondeos, 0, reason: 'sólo adelanta la agenda del turno propio');
+    expect(find.byKey(const ValueKey('qr_pago_sena')), findsOneWidget);
+
+    // Cierra el diálogo para que el timer periódico no quede vivo.
+    await tester.tap(find.byKey(const ValueKey('boton_cerrar_espontanea')));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('si confirmó sin comprobante, el sondeo sigue reintentando',
+      (tester) async {
+    final agenda = RepositorioAgendaFalso(
+      espontaneaDevuelta: _pendiente,
+      estadoSondeo: EstadoTurnoAgenda.confirmado,
+      // Sin comprobante: es el 404 que devuelve el endpoint si todavía no se
+      // emitió. Antes el diálogo cortaba el sondeo acá y no reintentaba.
+    );
+    await _abrir(tester, agenda, sondeo: const Duration(milliseconds: 10));
+    await _elegir(tester);
+    await tester.tap(find.byKey(const ValueKey('opcion_cobro_mercadopago')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('boton_confirmar_espontanea')));
+    await tester.pump();
+
+    // Un tick: el turno ya está confirmado pero el comprobante no llegó.
+    await tester.pump(const Duration(milliseconds: 15));
+    await tester.pump();
+
+    final primerosSondeos = agenda.sondeos;
+    expect(primerosSondeos, greaterThanOrEqualTo(1));
+    expect(
+      find.byKey(const ValueKey('comprobante_no_disponible')),
+      findsOneWidget,
+    );
+
+    // El comprobante aparece recién en el servidor: el próximo tick lo trae.
+    agenda.comprobanteDevuelto = _comprobante;
+    await tester.pump(const Duration(milliseconds: 15));
+    await tester.pump();
+
+    expect(
+      agenda.sondeos,
+      greaterThan(primerosSondeos),
+      reason: 'el sondeo no se corta mientras falte el QR',
+    );
+    expect(find.byKey(const ValueKey('qr_comprobante')), findsOneWidget);
   });
 }

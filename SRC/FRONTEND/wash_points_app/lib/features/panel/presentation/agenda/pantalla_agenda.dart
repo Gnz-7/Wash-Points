@@ -194,7 +194,7 @@ class _PantallaAgendaState extends ConsumerState<PantallaAgenda> {
                     data: EstiloPanel.tema,
                     child: const DialogoEspontanea(),
                   ),
-                ),
+                ).then((_) => _refrescar()),
               ),
             ),
             if (errorAccion != null)

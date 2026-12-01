@@ -5,6 +5,7 @@ import '../../../../core/errores/api_exception.dart';
 import '../../../reserva/domain/grilla_slots.dart';
 import '../../../reserva/presentation/reserva_notifier.dart';
 import '../../domain/cobro_sena.dart';
+import '../../domain/estado_turno_agenda.dart';
 import '../../domain/turno_espontaneo.dart';
 import '../lavadero_actual.dart';
 import 'agenda_notifier.dart';
@@ -24,6 +25,7 @@ class EstadoEspontanea {
     this.cobro = CobroSena.efectivo,
     this.guardando = false,
     this.verificando = false,
+    this.cancelando = false,
     this.cargandoHorarios = false,
     this.horarios = const <SlotDisponible>[],
     this.errorHorarios,
@@ -43,6 +45,9 @@ class EstadoEspontanea {
 
   /// Sondeo del pago en curso: evita dos consultas simultáneas.
   final bool verificando;
+
+  /// La cancelación está en vuelo: evita dos pedidos y deshabilita el botón.
+  final bool cancelando;
 
   /// La grilla de horarios se está pidiendo al servidor.
   final bool cargandoHorarios;
@@ -80,6 +85,33 @@ class EstadoEspontanea {
   /// El turno se creó y ya tiene comprobante para mostrarle al cliente.
   bool get listo => turno != null && !esperandoPago;
 
+  /// Hay que seguir consultando el estado del turno.
+  ///
+  /// No alcanza con «todavía espera el pago»: si el turno ya se confirmó pero el
+  /// comprobante no vino en la respuesta, el sondeo tiene que seguir pidiéndolo
+  /// en vez de cortarse y dejar el diálogo clavado en «no pudimos obtener el
+  /// comprobante», que parecía terminal. En los estados terminales de verdad
+  /// (cancelado, expirado, en curso, finalizado) no hay nada que esperar.
+  bool get debeSondear {
+    final actual = turno;
+    if (actual == null) {
+      return false;
+    }
+
+    if (actual.estado == EstadoTurnoAgenda.pendientePago) {
+      return true;
+    }
+
+    return actual.estado == EstadoTurnoAgenda.confirmado && qr == null;
+  }
+
+  /// Sólo un turno pendiente de pago se puede cancelar desde el diálogo.
+  ///
+  /// Una vez confirmado ya hay seña cobrada (efectivo entregado o pago de
+  /// Mercado Pago acreditado) y el panel no reembolsa por su cuenta: cancelar
+  /// ahí dejaría plata cobrada sin turno. Por eso el botón se deshabilita.
+  bool get puedeCancelar => turno?.estado == EstadoTurnoAgenda.pendientePago;
+
   EstadoEspontanea copia({
     Object? puestoId = _sinCambio,
     Object? tipoLavadoId = _sinCambio,
@@ -87,6 +119,7 @@ class EstadoEspontanea {
     CobroSena? cobro,
     bool? guardando,
     bool? verificando,
+    bool? cancelando,
     bool? cargandoHorarios,
     Object? horarios = _sinCambio,
     Object? errorHorarios = _sinCambio,
@@ -103,6 +136,7 @@ class EstadoEspontanea {
     cobro: cobro ?? this.cobro,
     guardando: guardando ?? this.guardando,
     verificando: verificando ?? this.verificando,
+    cancelando: cancelando ?? this.cancelando,
     cargandoHorarios: cargandoHorarios ?? this.cargandoHorarios,
     horarios:
         _leer<List<SlotDisponible>>(horarios, this.horarios) ??
@@ -160,6 +194,57 @@ class EspontaneaNotifier extends Notifier<EstadoEspontanea> {
 
   /// Vuelve al formulario limpio (incluye el comprobante ya mostrado).
   void reiniciar() => state = const EstadoEspontanea();
+
+  /// Cancela el turno recién creado mientras todavía espera el pago.
+  ///
+  /// El operario puede haberse equivocado de puesto u horario, así que se
+  /// deshace el alta y se libera el horario (RB-2: el backend encola
+  /// `EventoOcupacion` + `EventoAgenda` en la misma transacción).
+  ///
+  /// Se llama al repositorio directo y no a `AgendaNotifier.cancelar` porque
+  /// ése traga la `ApiException` y no distingue éxito de fallo; después se
+  /// refresca la agenda para que la fila desaparezca del día.
+  ///
+  /// Devuelve `false` sin tocar la red cuando el turno ya no es cancelable
+  /// (confirmado, cancelado o vencido) o ya hay una cancelación en vuelo.
+  Future<bool> cancelar() async {
+    final actual = state;
+    final turno = actual.turno;
+
+    if (turno == null || actual.cancelando || !actual.puedeCancelar) {
+      return false;
+    }
+
+    state = actual.copia(
+      cancelando: true,
+      errorAccion: null,
+      detalleAccion: null,
+    );
+
+    try {
+      await ref
+          .read(repositorioAgendaProvider)
+          .cancelar(ref.read(lavaderoActualProvider), turno.id);
+
+      state = state.copia(
+        cancelando: false,
+        turno: turno.copia(estado: EstadoTurnoAgenda.cancelado),
+        qr: null,
+        codigo: null,
+        comprobanteExpiraEn: null,
+      );
+
+      await ref.read(agendaProvider.notifier).refrescar();
+      return true;
+    } on ApiException catch (error) {
+      state = state.copia(
+        cancelando: false,
+        errorAccion: 'No pudimos cancelar el turno.',
+        detalleAccion: error.mensaje,
+      );
+      return false;
+    }
+  }
 
   /// Pide al servidor los horarios disponibles para la fecha de la agenda, el
   /// puesto y el tipo de lavado elegidos (D-17.12: el cliente no calcula).
@@ -299,7 +384,10 @@ class EspontaneaNotifier extends Notifier<EstadoEspontanea> {
         comprobanteExpiraEn: conComprobante.comprobanteExpiraEn,
       );
 
-      if (!conComprobante.esperaPago) {
+      // Sólo al cruzar de «pendiente» a «confirmado»: el sondeo puede repetirse
+      // mientras falte el comprobante y la agenda no necesita recargarse en
+      // cada tick.
+      if (turno.esperaPago && !conComprobante.esperaPago) {
         await ref.read(agendaProvider.notifier).refrescar();
       }
     } on ApiException {

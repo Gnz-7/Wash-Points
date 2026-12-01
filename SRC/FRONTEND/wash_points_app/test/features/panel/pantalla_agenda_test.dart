@@ -8,9 +8,11 @@ import 'package:wash_points_app/features/panel/presentation/agenda/agenda_notifi
 import 'package:wash_points_app/features/panel/presentation/agenda/pantalla_agenda.dart';
 import 'package:wash_points_app/features/panel/presentation/lavadero_actual.dart';
 import 'package:wash_points_app/features/panel/presentation/puestos/puestos_notifier.dart';
+import 'package:wash_points_app/features/reserva/presentation/reserva_notifier.dart';
 
 import '../../soporte/repositorio_agenda_falso.dart';
 import '../../soporte/repositorio_puestos_falso.dart';
+import '../../soporte/repositorio_reservas_falso.dart';
 
 TurnoAgenda _turno({
   String turnoId = 't1',
@@ -32,6 +34,9 @@ Widget _app(RepositorioAgendaFalso repositorio) => ProviderScope(
       overrides: <Override>[
         repositorioAgendaProvider.overrideWithValue(repositorio),
         repositorioPuestosProvider.overrideWithValue(RepositorioPuestosFalso()),
+        repositorioReservasProvider.overrideWithValue(
+          RepositorioReservasFalso(),
+        ),
         lavaderoActualProvider.overrideWithValue('lavadero-5'),
       ],
       child: const MaterialApp(home: Scaffold(body: PantallaAgenda())),
@@ -173,5 +178,33 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repositorio.listadas, greaterThan(antes));
+  });
+
+  testWidgets('al cerrar la demanda espontánea la agenda se refresca',
+      (tester) async {
+    final repositorio =
+        RepositorioAgendaFalso(turnos: <TurnoAgenda>[_turno()]);
+    await tester.pumpWidget(_app(repositorio));
+    await tester.pumpAndSettle();
+
+    final antes = repositorio.listadas;
+
+    await tester.tap(find.byKey(const ValueKey('boton_registrar_espontanea')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Cancelar'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PantallaAgenda), findsOneWidget);
+    expect(
+      repositorio.listadas,
+      greaterThan(antes),
+      reason: 'el diálogo refresca la lista al cerrarse',
+    );
   });
 }

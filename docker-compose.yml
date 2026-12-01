@@ -46,6 +46,13 @@ services:
       # (<origen>/turnos/{id}/comprobante?origen=mp). Sin él, MP devuelve a la URL por defecto y el
       # cliente no puede reconciliar el pago al volver.
       Pagos__UrlWeb: ${PAGOS_URL_WEB:-}
+      # Outbox de tiempo real (slice-23, D-23.2): 1 s para que la agenda y el
+      # diálogo de demanda espontánea reciban el evento apenas se commitea el
+      # pago. Sin esta línea, Production hereda el default de 30 s
+      # (OpcionesPago.IntervaloWorkerSegundos). Ojo: la misma opción es el reloj
+      # del worker de respaldo y expiración de reservas, así que también pasa a
+      # latir cada segundo.
+      Pagos__IntervaloWorkerSegundos: "1"
       Comprobantes__ClaveCifrado: ${COMPROBANTES_CLAVE_CIFRADO:-}
     ports:
       - "8080:8080"

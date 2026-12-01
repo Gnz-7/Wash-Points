@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../../../core/tiempo_real/evento_tiempo_real.dart';
+import '../../../../core/tiempo_real/tiempo_real_notifier.dart';
 import '../../../reserva/domain/catalogo_lavadero.dart';
 import '../../../reserva/presentation/reserva_notifier.dart';
 import '../../domain/cobro_sena.dart';
@@ -29,8 +31,10 @@ const int _maxSondeos = 100;
 /// - **Efectivo:** el servidor crea el turno `confirmado`, emite el comprobante
 ///   y lo devuelve en el alta; el diálogo lo muestra para que se lo fotografíe.
 /// - **Mercado Pago:** el turno nace `pendiente_pago` con una preferencia; el
-///   diálogo pinta el QR del checkout y sondea `GET /api/turnos/{id}` hasta que
-///   el webhook lo confirma (y emite el comprobante), que se pasa a mostrar.
+///   diálogo pinta el QR del checkout y espera la confirmación del webhook
+///   (que emite el comprobante). La consulta de respaldo corre cada 3 s, pero
+///   el evento `agendaActualizada` del canal la adelanta apenas se commitea el
+///   pago, para que el comprobante aparezca junto con la agenda del fondo.
 ///
 /// El diálogo **no se cierra solo**: el operario decide cuándo terminar con
 /// «Listo» (CA-S22.4).
@@ -44,10 +48,17 @@ class DialogoEspontanea extends ConsumerStatefulWidget {
 class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
   Timer? _sondeo;
   int _sondeos = 0;
+  StreamSubscription<EventoTiempoReal>? _eventos;
 
   @override
   void initState() {
     super.initState();
+
+    // El canal lo abre la agenda que contiene el diálogo (ya está unida al
+    // grupo `agenda-{lavadero}`): acá sólo se escucha para reaccionar antes que
+    // el próximo tick del sondeo.
+    _eventos = ref.read(eventosTiempoRealProvider).listen(_alRecibirEvento);
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         ref.read(espontaneaProvider.notifier).reiniciar();
@@ -57,8 +68,35 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
 
   @override
   void dispose() {
+    unawaited(_eventos?.cancel());
     _sondeo?.cancel();
     super.dispose();
+  }
+
+  /// Un evento de agenda del turno en curso adelanta la consulta.
+  ///
+  /// El backend encola `agendaActualizada` en la misma transacción que confirma
+  /// el pago (RB-2), así que esto llega antes que el siguiente tick de 3 s: el
+  /// diálogo pasa al comprobante a la vez que la agenda del fondo. El timer
+  /// sigue vivo como red de seguridad por si el canal se cae.
+  void _alRecibirEvento(EventoTiempoReal evento) {
+    if (evento.tipo != 'agenda_actualizada') {
+      return;
+    }
+
+    final estado = ref.read(espontaneaProvider);
+    final turno = estado.turno;
+    if (turno == null || !estado.debeSondear) {
+      return;
+    }
+
+    // Un evento sin `turnoId` no se puede atribuir: se aprovecha igual porque
+    // la consulta está guardada y sólo corre mientras falta algo que esperar.
+    if (evento.turnoId.isNotEmpty && evento.turnoId != turno.id) {
+      return;
+    }
+
+    unawaited(ref.read(espontaneaProvider.notifier).verificarSena());
   }
 
   /// Pide los horarios libres del puesto, el tipo y la fecha de la agenda.
@@ -83,9 +121,13 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
     _sondeos = 0;
   }
 
-  /// Arranca o corta el sondeo según haya un turno esperando pago.
-  void _sincronizarSondeo(bool esperandoPago) {
-    if (!esperandoPago) {
+  /// Arranca o corta el sondeo según [EstadoEspontanea.debeSondear].
+  ///
+  /// Sigue vivo mientras falte la acreditación **o** el comprobante: cortarlo
+  /// al confirmarse el pago dejaba el diálogo sin reintento si el QR todavía no
+  /// había llegado.
+  void _sincronizarSondeo(bool debeSondear) {
+    if (!debeSondear) {
       _detenerSondeo();
       return;
     }
@@ -118,8 +160,8 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
     final estado = ref.watch(espontaneaProvider);
 
     ref.listen(
-      espontaneaProvider.select((valor) => valor.esperandoPago),
-      (_, esperandoPago) => _sincronizarSondeo(esperandoPago),
+      espontaneaProvider.select((valor) => valor.debeSondear),
+      (_, debeSondear) => _sincronizarSondeo(debeSondear),
     );
 
     final registrado = estado.turno != null;
@@ -158,6 +200,14 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
         if (!registrado)
           TextButton(
             onPressed: estado.guardando ? null : () => Navigator.of(context).pop(),
+            child: const Text('Cancelar'),
+          ),
+        if (registrado)
+          TextButton(
+            key: const ValueKey('boton_cancelar_espontanea'),
+            onPressed: estado.puedeCancelar && !estado.cancelando
+                ? _cancelar
+                : null,
             child: const Text('Cancelar'),
           ),
         if (registrado)
@@ -356,7 +406,13 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        if (esperando) ...<Widget>[
+        if (turno.estado == EstadoTurnoAgenda.cancelado) ...<Widget>[
+          Text(
+            'Turno cancelado. El horario quedó libre.',
+            key: const ValueKey('turno_cancelado'),
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ] else if (esperando) ...<Widget>[
           Text(
             'Escaneá este QR para pagar la seña',
             style: Theme.of(context).textTheme.titleSmall,
@@ -411,8 +467,7 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
             style: estilo,
           ),
         ],
-        if (turno.estado == EstadoTurnoAgenda.cancelado ||
-            turno.estado == EstadoTurnoAgenda.expirado) ...<Widget>[
+        if (turno.estado == EstadoTurnoAgenda.expirado) ...<Widget>[
           const SizedBox(height: 8),
           Text(
             'La seña no se acreditó y el turno venció. Registralo otra vez.',
@@ -431,8 +486,27 @@ class _DialogoEspontaneaState extends ConsumerState<DialogoEspontanea> {
     // llama al servidor.
     await notifier.registrar();
     if (mounted) {
-      _sincronizarSondeo(ref.read(espontaneaProvider).esperandoPago);
+      _sincronizarSondeo(ref.read(espontaneaProvider).debeSondear);
     }
+  }
+
+  /// Deshace el alta mientras el turno todavía espera el pago.
+  ///
+  /// Vuelve al formulario dentro del mismo diálogo —sin cerrarlo— para que el
+  /// operario pueda corregir el puesto o el horario sin reabrirlo. La agenda se
+  /// refresca sola: el backend encola ocupación y agenda en la cancelación
+  /// (RB-2).
+  Future<void> _cancelar() async {
+    _detenerSondeo();
+
+    final notifier = ref.read(espontaneaProvider.notifier);
+    final cancelado = await notifier.cancelar();
+    if (!mounted || !cancelado) {
+      return;
+    }
+
+    notifier.reiniciar();
+    unawaited(_cargarHorarios());
   }
 
   static String _importe(double valor) => '\$ ${valor.toStringAsFixed(0)}';

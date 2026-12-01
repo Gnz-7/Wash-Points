@@ -330,4 +330,126 @@ void main() {
     expect(estado.detalleAccion, isNull);
     expect(estado.turno, isNull);
   });
+
+  test('cancelar un turno pendiente de pago lo deja cancelado y libre', () async {
+    final repositorio = RepositorioAgendaFalso(espontaneaDevuelta: _pendiente);
+    final contenedor = _contenedor(repositorio);
+    await contenedor.read(agendaProvider.future);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+    notifier.cambiarInicio(DateTime(2026, 10, 31, 9, 30));
+    notifier.seleccionarCobro(CobroSena.mercadopago);
+    await notifier.registrar();
+
+    expect(contenedor.read(espontaneaProvider).puedeCancelar, isTrue);
+
+    final cancelado = await notifier.cancelar();
+
+    final estado = contenedor.read(espontaneaProvider);
+    expect(cancelado, isTrue);
+    expect(estado.cancelando, isFalse);
+    expect(estado.turno?.estado, EstadoTurnoAgenda.cancelado);
+    expect(estado.esperandoPago, isFalse);
+    expect(estado.puedeCancelar, isFalse);
+    expect(estado.debeSondear, isFalse, reason: 'no hay nada más que esperar');
+    expect(repositorio.acciones, contains('cancelar:turno-10'));
+  });
+
+  test('un turno ya confirmado no se puede cancelar desde el diálogo', () async {
+    final repositorio = RepositorioAgendaFalso(
+      comprobanteDevuelto: const ComprobanteEspontaneo(
+        qr: 'QR-COMPROBANTE',
+        codigo: 'ABC123',
+      ),
+    );
+    final contenedor = _contenedor(repositorio);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+    notifier.cambiarInicio(DateTime(2026, 10, 31, 9, 30));
+    await notifier.registrar();
+
+    expect(
+      contenedor.read(espontaneaProvider).turno?.estado,
+      EstadoTurnoAgenda.confirmado,
+    );
+    expect(contenedor.read(espontaneaProvider).puedeCancelar, isFalse);
+
+    final cancelado = await notifier.cancelar();
+
+    expect(cancelado, isFalse);
+    expect(repositorio.acciones, isEmpty, reason: 'no se toca la red');
+    expect(
+      contenedor.read(espontaneaProvider).turno?.estado,
+      EstadoTurnoAgenda.confirmado,
+    );
+  });
+
+  test('si la cancelación falla conserva el turno y muestra el error',
+      () async {
+    final repositorio = RepositorioAgendaFalso(
+      espontaneaDevuelta: _pendiente,
+      errorAlAccion: const ApiException(CodigoError.sinConexion),
+    );
+    final contenedor = _contenedor(repositorio);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+    notifier.cambiarInicio(DateTime(2026, 10, 31, 9, 30));
+    notifier.seleccionarCobro(CobroSena.mercadopago);
+    await notifier.registrar();
+
+    final cancelado = await notifier.cancelar();
+
+    final estado = contenedor.read(espontaneaProvider);
+    expect(cancelado, isFalse);
+    expect(estado.cancelando, isFalse);
+    expect(estado.errorAccion, 'No pudimos cancelar el turno.');
+    expect(estado.detalleAccion, isNotNull);
+    expect(estado.turno?.estado, EstadoTurnoAgenda.pendientePago);
+    expect(estado.puedeCancelar, isTrue);
+  });
+
+  test('el sondeo sigue mientras falte el pago o el comprobante', () async {
+    final repositorio = RepositorioAgendaFalso(
+      espontaneaDevuelta: _pendiente,
+      estadoSondeo: EstadoTurnoAgenda.confirmado,
+    );
+    final contenedor = _contenedor(repositorio);
+    final notifier = contenedor.read(espontaneaProvider.notifier);
+    notifier.seleccionarPuesto('p1');
+    notifier.seleccionarTipo('tipo1');
+    notifier.cambiarInicio(DateTime(2026, 10, 31, 9, 30));
+    notifier.seleccionarCobro(CobroSena.mercadopago);
+    await notifier.registrar();
+
+    expect(
+      contenedor.read(espontaneaProvider).debeSondear,
+      isTrue,
+      reason: 'todavía espera la acreditación del pago',
+    );
+
+    await notifier.verificarSena();
+
+    final sinComprobante = contenedor.read(espontaneaProvider);
+    expect(sinComprobante.esperandoPago, isFalse);
+    expect(sinComprobante.qr, isNull);
+    expect(
+      sinComprobante.debeSondear,
+      isTrue,
+      reason: 'confirmado sin QR: se reintenta en el próximo tick',
+    );
+
+    repositorio.comprobanteDevuelto = const ComprobanteEspontaneo(
+      qr: 'QR-COMPROBANTE',
+      codigo: 'ABC123',
+    );
+    await notifier.verificarSena();
+
+    final completo = contenedor.read(espontaneaProvider);
+    expect(repositorio.sondeos, 2);
+    expect(completo.qr, 'QR-COMPROBANTE');
+    expect(completo.debeSondear, isFalse);
+  });
 }
