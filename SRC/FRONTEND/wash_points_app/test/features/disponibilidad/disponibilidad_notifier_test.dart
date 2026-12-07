@@ -11,6 +11,7 @@ const String _lavaderoId = 'lav-1';
 const Map<String, dynamic> _intervaloDelSnapshot = <String, dynamic>{
   'turnoId': 't-1',
   'puestoId': 'p-1',
+  'puestoNombre': 'Puesto 1',
   'origen': 'app',
   'desde': '2026-10-29T09:00:00',
   'hasta': '2026-10-29T10:00:00',
@@ -21,6 +22,7 @@ Map<String, dynamic> _evento(String estado, {String turnoId = 't-9'}) =>
       'turnoId': turnoId,
       'lavaderoId': _lavaderoId,
       'puestoId': 'p-2',
+      'puestoNombre': 'Bahía 2',
       'origen': 'app',
       'estado': estado,
       'desdeUtc': '2026-10-29T12:00:00Z',
@@ -54,6 +56,7 @@ void main() {
     expect(canal.llamadas, <String>['conectar', 'unirse:lav-1', 'snapshot:lav-1']);
     expect(estado.conexion, EstadoCanal.conectado);
     expect(estado.ocupados, hasLength(1));
+    expect(estado.ocupados.single.puestoNombre, 'Puesto 1');
     expect(estado.actualizadaEn, isNotNull);
   });
 
@@ -88,6 +91,24 @@ void main() {
 
     final estado = contenedor.read(disponibilidadProvider(_lavaderoId)).requireValue;
     expect(estado.ocupados.where((i) => i.turnoId == 't-9'), hasLength(1));
+  });
+
+  test('un evento en vivo conserva el nombre del puesto', () async {
+    final canal = CanalTiempoRealFalso();
+    final contenedor = _contenedor(canal);
+    final suscripcion =
+        contenedor.listen(disponibilidadProvider(_lavaderoId), (_, _) {});
+    addTearDown(suscripcion.close);
+    await contenedor.read(disponibilidadProvider(_lavaderoId).future);
+
+    canal.emitirEvento(_evento('confirmado'));
+    await _asentar();
+
+    final estado = contenedor.read(disponibilidadProvider(_lavaderoId)).requireValue;
+    expect(
+      estado.ocupados.singleWhere((i) => i.turnoId == 't-9').puestoNombre,
+      'Bahía 2',
+    );
   });
 
   test('un turno cancelado libera el puesto', () async {

@@ -99,6 +99,10 @@ public sealed class PublicadorOutbox
 
         var ahora = _reloj.GetUtcNow().UtcDateTime;
 
+        // Cache por lote del nombre del puesto: varios turnos pueden compartir
+        // puesto y no hace falta volver a consultarlo.
+        var nombresPuestos = new Dictionary<Guid, string>();
+
         foreach (var fila in pendientes)
         {
             // El ruteo depende del tipo de evento (RB-2, D-04.5): ocupación va al
@@ -115,9 +119,15 @@ public sealed class PublicadorOutbox
                     var evento = JsonSerializer.Deserialize<EventoOcupacion>(fila.Payload, OpcionesPayload)
                         ?? throw new InvalidOperationException($"Payload de outbox inválido en la fila {fila.Id}.");
 
+                    // El payload se encoló sin el nombre legible del puesto
+                    // (solo viaja `puestoId`). Se enriquece acá, en un único
+                    // lugar, para que los seis emisores no tengan que
+                    // resolverlo dentro de su transacción.
+                    var payload = await ConPuestoNombreAsync(evento, nombresPuestos, ct);
+
                     await _hub.Clients
                         .Group(DisponibilidadHub.GrupoDe(evento.LavaderoId))
-                        .SendAsync(Evento, fila.Payload, ct);
+                        .SendAsync(Evento, payload, ct);
 
                     lavaderoId = evento.LavaderoId;
                     fecha = DateOnly.FromDateTime(ConversorHorario.ALocal(evento.DesdeUtc));
@@ -162,6 +172,45 @@ public sealed class PublicadorOutbox
 
         await _contexto.SaveChangesAsync(ct);
         return pendientes.Count;
+    }
+
+    /// <summary>
+    /// Devuelve el payload de ocupación con <c>puestoNombre</c> agregado.
+    ///
+    /// Se serializa de nuevo con las mismas <see cref="OpcionesPayload"/> del
+    /// encolado y se envía como <b>string</b>: si se mandara el objeto, SignalR
+    /// serializaría los enums como números y rompería <c>origen</c>/<c>estado</c>
+    /// que el cliente espera como texto snake_case.
+    /// </summary>
+    private async Task<string> ConPuestoNombreAsync(
+        EventoOcupacion evento,
+        Dictionary<Guid, string> cache,
+        CancellationToken ct)
+    {
+        if (!cache.TryGetValue(evento.PuestoId, out var nombre))
+        {
+            nombre = await _contexto.Puestos
+                .AsNoTracking()
+                .Where(p => p.Id == evento.PuestoId)
+                .Select(p => p.Nombre)
+                .FirstOrDefaultAsync(ct) ?? string.Empty;
+
+            cache[evento.PuestoId] = nombre;
+        }
+
+        var enriquecido = new
+        {
+            TurnoId = evento.TurnoId,
+            LavaderoId = evento.LavaderoId,
+            PuestoId = evento.PuestoId,
+            PuestoNombre = nombre,
+            Origen = evento.Origen,
+            Estado = evento.Estado,
+            DesdeUtc = evento.DesdeUtc,
+            HastaUtc = evento.HastaUtc,
+        };
+
+        return JsonSerializer.Serialize(enriquecido, OpcionesPayload);
     }
 
     /// <summary>

@@ -10,6 +10,7 @@ import '../../soporte/canal_tiempo_real_falso.dart';
 const Map<String, dynamic> _intervaloDelSnapshot = <String, dynamic>{
   'turnoId': 't-1',
   'puestoId': 'p-1',
+  'puestoNombre': 'Puesto 1',
   'origen': 'app',
   'desde': '2026-10-29T09:00:00',
   'hasta': '2026-10-29T10:00:00',
@@ -53,11 +54,58 @@ void main() {
 
     expect(find.byKey(const ValueKey('datos_desactualizados')), findsNothing);
     expect(find.text('1 puesto ocupado'), findsOneWidget);
+    expect(find.text('Puesto 1'), findsOneWidget);
+    expect(find.text('Puesto p-1'), findsNothing);
+    expect(find.textContaining('Reserva online'), findsOneWidget);
 
     final boton = tester.widget<ButtonStyleButton>(
       find.byKey(const ValueKey('boton_reservar')),
     );
     expect(boton.onPressed, isNotNull);
+  });
+
+  testWidgets('la demanda espontánea se rotula con tilde y sin código', (
+    tester,
+  ) async {
+    final canal = CanalTiempoRealFalso(
+      snapshot: <Map<String, dynamic>>[
+        <String, dynamic>{
+          ..._intervaloDelSnapshot,
+          'puestoNombre': 'Bahía 2',
+          'origen': 'espontanea',
+        },
+      ],
+    );
+
+    await _montar(tester, canal);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Bahía 2'), findsOneWidget);
+    expect(find.textContaining('Espontánea'), findsOneWidget);
+    expect(find.textContaining('espontanea'), findsNothing);
+  });
+
+  testWidgets('sin nombre del puesto no muestra el UUID', (tester) async {
+    final canal = CanalTiempoRealFalso(
+      snapshot: <Map<String, dynamic>>[
+        <String, dynamic>{
+          'turnoId': 't-2',
+          'puestoId': '039fc702-8cbc-4e4d-86b6-b84a5bc69892',
+          'origen': 'app',
+          'desde': '2026-10-29T09:00:00',
+          'hasta': '2026-10-29T10:00:00',
+        },
+      ],
+    );
+
+    await _montar(tester, canal);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Puesto'), findsOneWidget);
+    expect(
+      find.textContaining('039fc702-8cbc-4e4d-86b6-b84a5bc69892'),
+      findsNothing,
+    );
   });
 
   testWidgets('sin canal avisa y bloquea la reserva', (tester) async {

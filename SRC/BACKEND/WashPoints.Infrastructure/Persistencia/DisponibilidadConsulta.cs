@@ -71,9 +71,30 @@ public sealed class DisponibilidadConsulta : IDisponibilidadConsulta
             .FromSqlRaw(SqlBase, lavaderoId, desdeLocal, hastaLocal)
             .ToArrayAsync(ct);
 
+        if (turnos.Length == 0)
+        {
+            return [];
+        }
+
+        // El nombre legible se resuelve aparte, igual que en `ConsultaAgenda`:
+        // el SQL crudo solo lee `turnos`. No se filtra por `Activo` a
+        // propósito: un puesto desactivado con un turno vigente todavía debe
+        // mostrarse con su nombre y no como UUID.
+        var puestos = await _contexto.Puestos
+            .AsNoTracking()
+            .Where(p => p.LavaderoId == lavaderoId)
+            .ToDictionaryAsync(p => p.Id, p => p.Nombre, ct);
+
         return turnos
             .Select(t => new IntervaloOcupado(
-                t.Id, t.PuestoId, t.Origen, t.InicioUtc, t.FinUtc))
+                t.Id,
+                t.PuestoId,
+                puestos.TryGetValue(t.PuestoId, out var puestoNombre)
+                    ? puestoNombre
+                    : string.Empty,
+                t.Origen,
+                t.InicioUtc,
+                t.FinUtc))
             .ToArray();
     }
 }

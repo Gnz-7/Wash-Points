@@ -94,6 +94,7 @@ public sealed class DisponibilidadConsultaTest : IClassFixture<ContenedorPostgre
         Assert.Contains(ocupados, i => i.TurnoId == confirmado.Id);
         Assert.Contains(ocupados, i => i.TurnoId == enCurso.Id);
         Assert.DoesNotContain(ocupados, i => i.TurnoId == pendiente.Id);
+        Assert.All(ocupados, i => Assert.Equal("Puesto 1", i.PuestoNombre));
     }
 
     [Fact]
@@ -122,6 +123,7 @@ public sealed class DisponibilidadConsultaTest : IClassFixture<ContenedorPostgre
 
         Assert.Equal(OrigenTurno.App, ocupados.Single(i => i.TurnoId == reserva.Id).Origen);
         Assert.Equal(OrigenTurno.Espontanea, ocupados.Single(i => i.TurnoId == espontaneo.Id).Origen);
+        Assert.All(ocupados, i => Assert.Equal("Puesto 1", i.PuestoNombre));
     }
 
     private sealed record Semilla(

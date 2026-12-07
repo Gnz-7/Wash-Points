@@ -221,9 +221,25 @@ class _FilaOcupacion extends StatelessWidget {
 
   final IntervaloOcupado intervalo;
 
+  /// Nombre legible del puesto. Si el backend no lo mandó, se usa un rótulo
+  /// genérico: el UUID nunca se muestra al cliente.
+  String get _titulo =>
+      intervalo.puestoNombre.isEmpty ? 'Puesto' : intervalo.puestoNombre;
+
+  /// Etiqueta legible del origen. El backend publica códigos a propósito y el
+  /// cliente es quien los traduce; un código desconocido se muestra tal cual.
+  static String _etiquetaOrigen(String origen) => switch (origen) {
+        'app' => 'Reserva online',
+        'espontanea' => 'Espontánea',
+        _ => origen,
+      };
+
   @override
   Widget build(BuildContext context) {
     final formato = DateFormat('HH:mm');
+    final desde = formato.format(intervalo.desde.toLocal());
+    final hasta = formato.format(intervalo.hasta.toLocal());
+    final origen = _etiquetaOrigen(intervalo.origen);
 
     return Container(
       key: ValueKey('ocupacion_${intervalo.turnoId}'),
@@ -251,7 +267,7 @@ class _FilaOcupacion extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  'Puesto ${intervalo.puestoId}',
+                  _titulo,
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -260,9 +276,7 @@ class _FilaOcupacion extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${formato.format(intervalo.desde.toLocal())} – '
-                  '${formato.format(intervalo.hasta.toLocal())} · '
-                  '${intervalo.origen}',
+                  '$desde – $hasta · $origen',
                   style: const TextStyle(
                     fontSize: 11.5,
                     color: EstiloCliente.textoSuave,

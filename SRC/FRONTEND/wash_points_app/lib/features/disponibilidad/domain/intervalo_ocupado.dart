@@ -9,6 +9,7 @@ class IntervaloOcupado {
   const IntervaloOcupado({
     required this.turnoId,
     required this.puestoId,
+    this.puestoNombre = '',
     required this.origen,
     required this.desde,
     required this.hasta,
@@ -17,6 +18,10 @@ class IntervaloOcupado {
 
   final String turnoId;
   final String puestoId;
+
+  /// Nombre legible del puesto (`puestos.nombre`). Puede llegar vacío si el
+  /// puesto no existe; la pantalla muestra un rótulo genérico, nunca el UUID.
+  final String puestoNombre;
 
   /// `app` o `espontanea`.
   final String origen;
@@ -32,6 +37,7 @@ class IntervaloOcupado {
       IntervaloOcupado(
         turnoId: _texto(json['turnoId']),
         puestoId: _texto(json['puestoId']),
+        puestoNombre: _texto(json['puestoNombre']),
         origen: _texto(json['origen']),
         desde: _fecha(json['desde']),
         hasta: _fecha(json['hasta']),
@@ -42,6 +48,7 @@ class IntervaloOcupado {
       IntervaloOcupado(
         turnoId: _texto(json['turnoId']),
         puestoId: _texto(json['puestoId']),
+        puestoNombre: _texto(json['puestoNombre']),
         origen: _texto(json['origen']),
         desde: _fecha(json['desdeUtc']),
         hasta: _fecha(json['hastaUtc']),

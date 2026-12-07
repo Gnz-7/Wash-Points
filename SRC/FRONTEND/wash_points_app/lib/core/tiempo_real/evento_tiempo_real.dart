@@ -13,6 +13,7 @@ class EventoTiempoReal {
     required this.lavaderoId,
     required this.turnoId,
     required this.puestoId,
+    this.puestoNombre = '',
     required this.origen,
     required this.estado,
     required this.desdeUtc,
@@ -37,6 +38,7 @@ class EventoTiempoReal {
       lavaderoId: json['lavaderoId'] as String? ?? '',
       turnoId: json['turnoId'] as String? ?? '',
       puestoId: json['puestoId'] as String? ?? '',
+      puestoNombre: json['puestoNombre'] as String? ?? '',
       origen: json['origen'] as String? ?? '',
       estado: json['estado'] as String? ?? '',
       desdeUtc: _fecha(desde) ?? _epoca,
@@ -77,6 +79,10 @@ class EventoTiempoReal {
   final String lavaderoId;
   final String turnoId;
   final String puestoId;
+
+  /// Nombre legible del puesto que publica el backend. Un evento viejo (o un
+  /// payload degradado) puede no traerlo; la pantalla nunca cae al UUID.
+  final String puestoNombre;
 
   /// `app` o `espontanea`.
   final String origen;

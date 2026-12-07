@@ -104,6 +104,20 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// Toca «Confirmar reserva» con el botón ya visible.
+  ///
+  /// La tarjeta creció con el resumen de precios y en el viewport por defecto
+  /// (800×600) el botón queda debajo del borde. `ensureVisible` desplaza la
+  /// lista pero el layout recién cambia en el frame siguiente: sin el
+  /// `pumpAndSettle` el tap usa la geometría vieja (Offset(400, 637)) y no
+  /// hace hit test.
+  Future<void> tocarConfirmar(WidgetTester tester) async {
+    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
+    await tester.ensureVisible(confirmar);
+    await tester.pumpAndSettle();
+    await tester.tap(confirmar);
+  }
+
   testWidgets('muestra el catálogo y habilita confirmar al elegir todo', (
     tester,
   ) async {
@@ -121,6 +135,84 @@ void main() {
 
     await tester.ensureVisible(confirmar);
     expect(tester.widget<FilledButton>(confirmar).onPressed, isNotNull);
+  });
+
+  testWidgets('la tarjeta muestra precio total, seña y saldo en el lavadero', (
+    tester,
+  ) async {
+    await tester.pumpWidget(app(RepositorioReservasFalso()));
+    await tester.pumpAndSettle();
+
+    await elegirTodo(tester);
+
+    // Fixture: total 15 000, seña 3 000, saldo 12 000 (catalogoDeEjemplo).
+    final total = find.byKey(const ValueKey('importe_total'));
+    await tester.ensureVisible(total);
+    expect(
+      find.descendant(of: total, matching: find.text('Precio total')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: total, matching: find.text('\$15000')),
+      findsOneWidget,
+    );
+
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('importe_sena')),
+        matching: find.text('\$3000'),
+      ),
+      findsOneWidget,
+    );
+
+    final restante = find.byKey(const ValueKey('importe_restante'));
+    await tester.ensureVisible(restante);
+    expect(
+      find.descendant(
+        of: restante,
+        matching: find.text('Saldo a pagar en el lavadero'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: restante, matching: find.text('\$12000')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('el saldo en el lavadero nunca se muestra negativo', (
+    tester,
+  ) async {
+    // El dominio sólo prohíbe importes negativos, no exige seña ≤ total: con
+    // un catálogo incoherente el saldo se acota a cero en vez de restar.
+    final repositorio = RepositorioReservasFalso(
+      catalogo: const CatalogoLavadero(
+        puestos: <PuestoResumen>[
+          PuestoResumen(id: 'puesto-1', nombre: 'Puesto 1'),
+        ],
+        tipos: <TipoLavadoResumen>[
+          TipoLavadoResumen(
+            id: 'tipo-1',
+            nombre: 'Lavado exterior',
+            duracionMinutos: 30,
+            precioTotal: 5000,
+            precioSena: 6000,
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(app(repositorio));
+    await tester.pumpAndSettle();
+
+    await elegirTodo(tester);
+
+    final restante = find.byKey(const ValueKey('importe_restante'));
+    await tester.ensureVisible(restante);
+    expect(
+      find.descendant(of: restante, matching: find.text('\$0')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('sin puestos asignados muestra un aviso único en la grilla', (
@@ -173,9 +265,7 @@ void main() {
 
     await elegirTodo(tester);
 
-    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
-    await tester.ensureVisible(confirmar);
-    await tester.tap(confirmar);
+    await tocarConfirmar(tester);
     await tester.pumpAndSettle();
 
     expect(repositorio.creaciones, hasLength(1));
@@ -203,9 +293,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await elegirTodo(tester);
-    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
-    await tester.ensureVisible(confirmar);
-    await tester.tap(confirmar);
+    await tocarConfirmar(tester);
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('boton_verificar_pago')));
@@ -228,9 +316,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await elegirTodo(tester);
-      final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
-      await tester.ensureVisible(confirmar);
-      await tester.tap(confirmar);
+      await tocarConfirmar(tester);
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const ValueKey('boton_verificar_pago')));
@@ -306,9 +392,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await elegirTodo(tester);
-    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
-    await tester.ensureVisible(confirmar);
-    await tester.tap(confirmar);
+    await tocarConfirmar(tester);
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('boton_verificar_pago')));
@@ -345,9 +429,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await elegirTodo(tester);
-    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
-    await tester.ensureVisible(confirmar);
-    await tester.tap(confirmar);
+    await tocarConfirmar(tester);
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('mensaje_error')), findsOneWidget);
@@ -434,9 +516,7 @@ void main() {
     await tester.pumpAndSettle();
     await elegirTodo(tester);
 
-    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
-    await tester.ensureVisible(confirmar);
-    await tester.tap(confirmar);
+    await tocarConfirmar(tester);
     await tester.pumpAndSettle();
   }
 
@@ -486,9 +566,7 @@ void main() {
     await tester.pumpAndSettle();
     await elegirTodo(tester);
 
-    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
-    await tester.ensureVisible(confirmar);
-    await tester.tap(confirmar);
+    await tocarConfirmar(tester);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 30));
     await tester.pumpAndSettle();
@@ -521,9 +599,7 @@ void main() {
     await tester.pumpAndSettle();
     await elegirTodo(tester);
 
-    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
-    await tester.ensureVisible(confirmar);
-    await tester.tap(confirmar);
+    await tocarConfirmar(tester);
 
     // Sin pumpAndSettle: con el turno pendiente el sondeo nunca se detiene y
     // seguiría agendando frames.
@@ -553,9 +629,7 @@ void main() {
     await tester.pumpAndSettle();
     await elegirTodo(tester);
 
-    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
-    await tester.ensureVisible(confirmar);
-    await tester.tap(confirmar);
+    await tocarConfirmar(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('boton_verificar_pago')));
     await tester.pumpAndSettle();
@@ -600,9 +674,7 @@ void main() {
     await tester.pumpAndSettle();
     await elegirTodo(tester);
 
-    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
-    await tester.ensureVisible(confirmar);
-    await tester.tap(confirmar);
+    await tocarConfirmar(tester);
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('boton_verificar_pago')));
@@ -639,9 +711,7 @@ void main() {
     await tester.pumpAndSettle();
     await elegirTodo(tester);
 
-    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
-    await tester.ensureVisible(confirmar);
-    await tester.tap(confirmar);
+    await tocarConfirmar(tester);
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey('estado_esperando_pago')),
@@ -680,9 +750,7 @@ void main() {
     await tester.pumpAndSettle();
     await elegirTodo(tester);
 
-    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
-    await tester.ensureVisible(confirmar);
-    await tester.tap(confirmar);
+    await tocarConfirmar(tester);
     await tester.pumpAndSettle();
 
     destino.router.go('/mis-turnos');

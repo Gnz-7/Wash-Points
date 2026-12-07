@@ -122,6 +122,7 @@ public sealed class DisponibilidadHub : Hub
         return ocupados.Select(i => new DisponibilidadItem(
             i.TurnoId,
             i.PuestoId,
+            i.PuestoNombre,
             i.Origen == OrigenTurno.App ? "app" : "espontanea",
             ConversorHorario.ALocal(i.InicioUtc),
             ConversorHorario.ALocal(i.FinUtc))).ToArray();
@@ -132,6 +133,7 @@ public sealed class DisponibilidadHub : Hub
 public sealed record DisponibilidadItem(
     Guid TurnoId,
     Guid PuestoId,
+    string PuestoNombre,
     string Origen,
     DateTime Desde,
     DateTime Hasta);

@@ -122,6 +122,7 @@ class DisponibilidadNotifier
     final intervalo = IntervaloOcupado.desdeEvento(<String, dynamic>{
       'turnoId': evento.turnoId,
       'puestoId': evento.puestoId,
+      'puestoNombre': evento.puestoNombre,
       'origen': evento.origen,
       'desdeUtc': evento.desdeUtc.toIso8601String(),
       'hastaUtc': evento.hastaUtc.toIso8601String(),

@@ -16,12 +16,14 @@ public sealed record IntervaloOcupado
     public IntervaloOcupado(
         Guid turnoId,
         Guid puestoId,
+        string puestoNombre,
         OrigenTurno origen,
         DateTime inicioUtc,
         DateTime finUtc)
     {
         TurnoId = turnoId;
         PuestoId = puestoId;
+        PuestoNombre = puestoNombre;
         Origen = origen;
         InicioUtc = inicioUtc;
         FinUtc = finUtc;
@@ -29,6 +31,14 @@ public sealed record IntervaloOcupado
 
     public Guid TurnoId { get; }
     public Guid PuestoId { get; }
+
+    /// <summary>
+    /// Nombre legible del puesto (<c>puestos.nombre</c>), resuelto por la
+    /// consulta. Puede venir vacío si el puesto ya no existe; el cliente no
+    /// debe mostrar el UUID como reemplazo.
+    /// </summary>
+    public string PuestoNombre { get; }
+
     public OrigenTurno Origen { get; }
     public DateTime InicioUtc { get; }
     public DateTime FinUtc { get; }

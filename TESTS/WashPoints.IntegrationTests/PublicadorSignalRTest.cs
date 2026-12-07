@@ -146,6 +146,8 @@ public sealed class PublicadorSignalRTest : IClassFixture<ContenedorPostgres>, I
 
         var payload = await recibido.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Contains(puestoId.ToString(), payload);
+        // El publicador enriquece el payload con el nombre legible del puesto.
+        Assert.Contains("Puesto 1", payload);
     }
 
     [Fact]
@@ -189,10 +191,11 @@ public sealed class PublicadorSignalRTest : IClassFixture<ContenedorPostgres>, I
             new DateTime(2026, 10, 10, 12, 0, 0));
 
         var intervalo = Assert.Single(snapshot);
+        Assert.Equal("Puesto 1", intervalo.puestoNombre);
         Assert.Equal("app", intervalo.origen);
         Assert.Equal("2026-10-10T10:00:00", intervalo.desde);
     }
 
     private sealed record IntervaloSnapshot(
-        Guid turnoId, Guid puestoId, string origen, string desde, string hasta);
+        Guid turnoId, Guid puestoId, string puestoNombre, string origen, string desde, string hasta);
 }

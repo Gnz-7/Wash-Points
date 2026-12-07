@@ -429,6 +429,7 @@ app.MapGet("/api/lavaderos/{id:guid}/disponibilidad", async (
         {
             turnoId = i.TurnoId,
             puestoId = i.PuestoId,
+            puestoNombre = i.PuestoNombre,
             origen = i.Origen switch
             {
                 OrigenTurno.App => "app",

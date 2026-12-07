@@ -16,6 +16,7 @@ const String _lavaderoId = 'lav-1';
 const Map<String, dynamic> _intervaloOcupado = <String, dynamic>{
   'turnoId': 't-1',
   'puestoId': 'p-1',
+  'puestoNombre': 'Puesto 1',
   'origen': 'app',
   'desde': '2026-10-29T09:00:00',
   'hasta': '2026-10-29T10:00:00',
@@ -30,6 +31,7 @@ Map<String, dynamic> _evento(
       'turnoId': turnoId,
       'lavaderoId': lavaderoId,
       'puestoId': 'p-2',
+      'puestoNombre': 'Bahía 2',
       'origen': 'app',
       'estado': estado,
       'desdeUtc': '2026-10-29T12:00:00Z',
@@ -76,6 +78,8 @@ void main() {
 
     expect(find.text('2 puestos ocupados'), findsOneWidget);
     expect(find.byKey(const ValueKey('ocupacion_t-9')), findsOneWidget);
+    // El nombre legible viaja también en el evento, no solo en el snapshot.
+    expect(find.text('Bahía 2'), findsOneWidget);
   });
 
   testWidgets('un evento de otro lavadero no toca la ficha', (tester) async {

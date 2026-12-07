@@ -21,7 +21,8 @@ import 'reserva_notifier.dart';
 ///
 /// Identificadores estables para el E2E: `pantalla_reserva`,
 /// `opcion_puesto_<id>`, `opcion_tipo_<id>`, `opcion_fecha_<yyyyMMdd>`,
-/// `opcion_slot_<HHmm>`, `boton_confirmar_reserva`, `estado_esperando_pago`,
+/// `opcion_slot_<HHmm>`, `importe_sena`, `importe_total`, `importe_restante`,
+/// `boton_confirmar_reserva`, `estado_esperando_pago`,
 /// `boton_abrir_checkout`, `boton_verificar_pago`, `aviso_pago_automatico`,
 /// `estado_verificando_pago`, `estado_confirmada`, `boton_ver_comprobante`,
 /// `boton_mis_turnos`, `estado_rechazada`, `boton_reintentar`.
@@ -331,6 +332,7 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
             children: <Widget>[
               if (tipo != null) ...<Widget>[
                 Row(
+                  key: const ValueKey('importe_sena'),
                   children: <Widget>[
                     Container(
                       width: 38,
@@ -374,6 +376,19 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
                     fontSize: 11.5,
                     color: EstiloCliente.textoSuave,
                   ),
+                ),
+                const SizedBox(height: 12),
+                const Divider(height: 18, color: EstiloCliente.borde),
+                _FilaImporte(
+                  clave: 'importe_total',
+                  etiqueta: 'Precio total',
+                  valor: _importe(tipo.precioTotal),
+                ),
+                const SizedBox(height: 6),
+                _FilaImporte(
+                  clave: 'importe_restante',
+                  etiqueta: 'Saldo a pagar en el lavadero',
+                  valor: _importe(_saldoEnLavadero(tipo)),
                 ),
                 const SizedBox(height: 14),
               ],
@@ -842,6 +857,16 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
 
   static String _importe(double valor) => '\$${valor.toStringAsFixed(0)}';
 
+  /// Lo que el cliente todavía paga en el lavadero al retirar el auto.
+  ///
+  /// El dominio no exige `seña ≤ total` (sólo rechaza importes negativos), así
+  /// que se acota a cero para no mostrar un saldo negativo si el catálogo trae
+  /// datos incoherentes.
+  static double _saldoEnLavadero(TipoLavadoResumen tipo) =>
+      (tipo.precioTotal - tipo.precioSena)
+          .clamp(0, double.infinity)
+          .toDouble();
+
   static String _fechaDe(DateTime instante) {
     final local = instante.toLocal();
     final hora = local.hour.toString().padLeft(2, '0');
@@ -880,6 +905,48 @@ class _Etiqueta extends StatelessWidget {
         ),
       ],
     ),
+  );
+}
+
+/// Fila de importe del resumen de la reserva: etiqueta a la izquierda y valor
+/// alineado a la derecha. La seña tiene su propio tratamiento (número
+/// protagonista), así que sólo se usa para total y saldo pendiente.
+class _FilaImporte extends StatelessWidget {
+  const _FilaImporte({
+    required this.clave,
+    required this.etiqueta,
+    required this.valor,
+  });
+
+  /// Identificador estable para los widget tests (`importe_<concepto>`).
+  final String clave;
+  final String etiqueta;
+  final String valor;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    key: ValueKey(clave),
+    children: <Widget>[
+      Expanded(
+        child: Text(
+          etiqueta,
+          style: const TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            color: EstiloCliente.textoSuave,
+          ),
+        ),
+      ),
+      const SizedBox(width: 12),
+      Text(
+        valor,
+        style: const TextStyle(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+          color: EstiloCliente.texto,
+        ),
+      ),
+    ],
   );
 }
 
