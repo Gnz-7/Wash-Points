@@ -49,6 +49,7 @@ void main() {
             'fin': '10:30',
             'disponible': true,
             'puestosLibres': 1,
+            'puestosOcupados': <String>['puesto-2'],
           },
           <String, dynamic>{
             'inicio': '10:30',
@@ -78,6 +79,8 @@ void main() {
     expect(grilla.franjas.single.apertura, '10:00');
     expect(grilla.slots, hasLength(2));
     expect(grilla.slots.first.disponible, isTrue);
+    expect(grilla.slots.first.puestosOcupados, <String>['puesto-2']);
+    expect(grilla.slots.last.puestosOcupados, isEmpty);
     expect(grilla.slots.last.motivoVisible, 'Ocupado');
     expect(grilla.sinCupo, isFalse);
     expect(grilla.slots.first.inicioEn(DateTime(2026, 10, 29)).hour, 10);

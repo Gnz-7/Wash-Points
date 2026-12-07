@@ -50,6 +50,7 @@ GrillaSlots grillaDeEjemplo({
                 fin: '11:00',
                 disponible: false,
                 puestosLibres: 0,
+                puestosOcupados: <String>['puesto-1'],
                 motivo: 'ocupado',
               ),
             ]

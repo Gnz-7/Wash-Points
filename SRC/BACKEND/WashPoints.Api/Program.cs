@@ -639,6 +639,7 @@ app.MapGet("/api/lavaderos/{id:guid}/slots", async (
                 fin = slot.Fin.ToString("HH:mm", CultureInfo.InvariantCulture),
                 disponible = slot.Disponible,
                 puestosLibres = slot.PuestosLibres,
+                puestosOcupados = slot.PuestosOcupados,
                 motivo = slot.Motivo,
             }),
         });

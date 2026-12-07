@@ -17,12 +17,19 @@ public sealed record FranjaSlot(TimeOnly Apertura, TimeOnly Cierre);
 /// disponible. <c>sin_puesto</c> significa que ningún puesto activo atiende el
 /// servicio consultado: no es falta de capacidad, es falta de oferta.
 /// </param>
+/// <param name="PuestosOcupados">
+/// Ids de los puestos activos y compatibles con un turno que solapa el slot
+/// (reserva online o demanda espontánea: el origen no cambia el cálculo). Es el
+/// detalle que permite al cliente deshabilitar el puesto puntual cuando el
+/// horario sigue disponible por otro.
+/// </param>
 public sealed record SlotCalculado(
     TimeOnly Inicio,
     TimeOnly Fin,
     bool Disponible,
     int PuestosLibres,
-    string? Motivo);
+    string? Motivo,
+    IReadOnlyList<Guid> PuestosOcupados);
 
 /// <summary>
 /// Grilla de slots de un lavadero para una fecha local y un tipo de lavado

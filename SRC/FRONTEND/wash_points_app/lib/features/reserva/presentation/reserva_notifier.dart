@@ -59,6 +59,15 @@ final slotsProvider = NotifierProvider<SlotsNotifier, AsyncValue<GrillaSlots>>(
   SlotsNotifier.new,
 );
 
+/// Espera antes de volver a pedir la grilla ante un evento del hub (RB-2).
+///
+/// Un turno publicado dispara dos eventos seguidos (ocupación y agenda), así
+/// que la pantalla los agrupa en un solo `GET /slots`. Inyectable para los
+/// tests, igual que `esperaReconexionProvider`.
+final esperaRecargaSlotsProvider = Provider<Duration>(
+  (ref) => const Duration(milliseconds: 500),
+);
+
 class SlotsNotifier extends Notifier<AsyncValue<GrillaSlots>> {
   ConsultaSlots? _ultima;
 

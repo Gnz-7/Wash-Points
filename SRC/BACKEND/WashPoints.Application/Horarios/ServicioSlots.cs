@@ -148,11 +148,15 @@ public sealed class ServicioSlots
                 var inicioUtc = _conversor.AUtc(fecha.ToDateTime(inicio));
                 var finUtc = _conversor.AUtc(fecha.ToDateTime(fin));
 
-                var libres = puestos.Count(puesto => !turnos.Any(turno =>
-                    turno.PuestoId == puesto.Id
-                    && turno.InicioUtc < finUtc
-                    && inicioUtc < turno.FinUtc));
+                var ocupados = puestos
+                    .Where(puesto => turnos.Any(turno =>
+                        turno.PuestoId == puesto.Id
+                        && turno.InicioUtc < finUtc
+                        && inicioUtc < turno.FinUtc))
+                    .Select(puesto => puesto.Id)
+                    .ToArray();
 
+                var libres = puestos.Length - ocupados.Length;
                 var respetaAnticipacion = inicioUtc >= limiteAnticipacion;
                 var disponible = respetaAnticipacion && libres > 0;
 
@@ -167,7 +171,8 @@ public sealed class ServicioSlots
                             ? MotivoSinPuesto
                             : respetaAnticipacion
                                 ? MotivoOcupado
-                                : MotivoAnticipacion));
+                                : MotivoAnticipacion,
+                    ocupados));
             }
         }
 

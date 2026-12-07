@@ -72,6 +72,9 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
   late final Future<void> Function() _abandonar;
   StreamSubscription<EventoTiempoReal>? _eventosTiempoReal;
 
+  /// Recarga de grilla agrupada mientras llega una ráfaga de eventos (RB-2).
+  Timer? _recargaGrillaPendiente;
+
   EstadoReservaFlujo get _flujo =>
       ref.watch(reservaProvider(widget.lavaderoId));
 
@@ -100,6 +103,7 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
 
   @override
   void dispose() {
+    _recargaGrillaPendiente?.cancel();
     _detenerPolling();
     // Slice-21 (D-21.20): volver atrás desde «Pagar la seña» abandona el
     // intento. Limpia el estado local y libera el turno impago; si el pago ya
@@ -146,6 +150,70 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
           .read(reservaProvider(widget.lavaderoId).notifier)
           .revalidarSiCambioTurno(evento),
     );
+
+    // RB-2: un turno de otro cliente (reserva online o demanda espontánea)
+    // puede dejar sin cupo el horario elegido. El evento es sólo una señal de
+    // invalidación (D-12.2): la grilla se vuelve a pedir al servidor.
+    if (evento.lavaderoId != widget.lavaderoId ||
+        (evento.tipo != 'disponibilidad_actualizada' &&
+            evento.tipo != 'agenda_actualizada')) {
+      return;
+    }
+
+    _programarRecargaGrilla();
+  }
+
+  /// Agrupa una ráfaga de eventos en un solo `GET /slots`.
+  void _programarRecargaGrilla() {
+    _recargaGrillaPendiente?.cancel();
+    _recargaGrillaPendiente = Timer(
+      ref.read(esperaRecargaSlotsProvider),
+      () => unawaited(_recargarGrilla()),
+    );
+  }
+
+  /// Vuelve a pedir la grilla y suelta la selección que quedó inválida.
+  ///
+  /// Si el slot elegido desapareció o dejó de ofertarse se limpia la selección
+  /// completa; si sigue disponible pero el puesto elegido pasó a estar tomado,
+  /// sólo se suelta el puesto. Con `_puestoId` nulo, «Confirmar reserva» queda
+  /// deshabilitado y no se manda un turno que el servidor rechazaría con 409
+  /// `slot_ya_ocupado`.
+  Future<void> _recargarGrilla() async {
+    await ref.read(slotsProvider.notifier).recargar();
+
+    if (!mounted) {
+      return;
+    }
+
+    final elegido = _slot;
+    final grilla = ref.read(slotsProvider).valueOrNull;
+
+    if (elegido == null || grilla == null) {
+      return;
+    }
+
+    final vigente = _buscarSlot(grilla, elegido.inicio);
+
+    if (vigente == null || !vigente.disponible) {
+      setState(() {
+        _slot = null;
+        _puestoId = null;
+      });
+      return;
+    }
+
+    final ocupados = vigente.puestosOcupados.map(_claveId).toSet();
+    final puestoElegido = _puestoId;
+    final soltarPuesto =
+        puestoElegido != null && ocupados.contains(_claveId(puestoElegido));
+
+    setState(() {
+      _slot = vigente;
+      if (soltarPuesto) {
+        _puestoId = null;
+      }
+    });
   }
 
   Future<void> _verificar({bool silencioso = false}) => ref
@@ -256,6 +324,17 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
         ? const <PuestoResumen>[]
         : catalogo.puestos.where((p) => p.atiende(tipo.id)).toList();
 
+    // El slot se resuelve contra la grilla vigente: `_slot` es la foto con la
+    // que se eligió y sus `puestosOcupados` pueden haber quedado viejos tras
+    // una recarga disparada por el hub (RB-2).
+    final slot = _slotResuelto(ref.watch(slotsProvider).valueOrNull);
+
+    // Puestos que el servidor ya marcó tomados en el horario elegido (RB-2:
+    // reserva online y demanda espontánea cuentan igual).
+    final puestosOcupados = (slot?.puestosOcupados ?? const <String>[])
+        .map(_claveId)
+        .toSet();
+
     return ListView(
       padding: const EdgeInsets.all(20),
       children: <Widget>[
@@ -315,11 +394,9 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
               runSpacing: 8,
               children: <Widget>[
                 for (final puesto in puestosCompatibles)
-                  ChoiceChip(
-                    key: ValueKey('opcion_puesto_${puesto.id}'),
-                    label: Text(puesto.nombre),
-                    selected: _puestoId == puesto.id,
-                    onSelected: (_) => setState(() => _puestoId = puesto.id),
+                  _chipPuesto(
+                    puesto,
+                    puestosOcupados.contains(_claveId(puesto.id)),
                   ),
               ],
             ),
@@ -410,6 +487,45 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
     );
   }
 
+  /// Chip de un puesto para el horario elegido.
+  ///
+  /// Si el servidor lo marcó ocupado en ese rango, se muestra «· Ocupado» y
+  /// deshabilitado, igual que un horario sin cupo: el cliente no puede elegir
+  /// un puesto que la reserva va a rechazar con 409 `slot_ya_ocupado`.
+  Widget _chipPuesto(PuestoResumen puesto, bool ocupado) => ChoiceChip(
+        key: ValueKey('opcion_puesto_${puesto.id}'),
+        label: Text(ocupado ? '${puesto.nombre} · Ocupado' : puesto.nombre),
+        selected: !ocupado && _puestoId == puesto.id,
+        onSelected: ocupado
+            ? null
+            : (_) => setState(() => _puestoId = puesto.id),
+      );
+
+  /// Los ids viajan como string: se comparan normalizados para no depender de
+  /// mayúsculas ni espacios.
+  static String _claveId(String id) => id.trim().toLowerCase();
+
+  /// El slot elegido, con los datos de la grilla vigente cuando sigue estando.
+  ///
+  /// Si la recarga todavía no llegó (o falló) se usa la foto conocida.
+  SlotDisponible? _slotResuelto(GrillaSlots? grilla) {
+    final elegido = _slot;
+    if (elegido == null || grilla == null) {
+      return elegido;
+    }
+    return _buscarSlot(grilla, elegido.inicio) ?? elegido;
+  }
+
+  /// Primer slot de [grilla] que empieza a la misma hora que [inicio].
+  static SlotDisponible? _buscarSlot(GrillaSlots grilla, String inicio) {
+    for (final slot in grilla.slots) {
+      if (slot.inicio == inicio) {
+        return slot;
+      }
+    }
+    return null;
+  }
+
   Widget _grilla(TipoLavadoResumen tipo) {
     final grilla = ref.watch(slotsProvider);
 
@@ -486,7 +602,18 @@ class _PantallaReservaState extends ConsumerState<PantallaReserva>
                 ),
                 selected: _slot?.inicio == slot.inicio,
                 onSelected: slot.disponible
-                    ? (_) => setState(() => _slot = slot)
+                    ? (_) => setState(() {
+                        _slot = slot;
+
+                        // El puesto elegido puede haber quedado tomado en este
+                        // horario: se suelta para no confirmar uno ocupado.
+                        if (_puestoId != null &&
+                            slot.puestosOcupados
+                                .map(_claveId)
+                                .contains(_claveId(_puestoId!))) {
+                          _puestoId = null;
+                        }
+                      })
                     : null,
               ),
           ],

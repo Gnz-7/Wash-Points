@@ -85,6 +85,18 @@ public sealed class SlotsTest : IClassFixture<ContenedorPostgres>, IDisposable
         return (lavadero.Id, puesto.Id, tipo.Id);
     }
 
+    /// <summary>Agrega un puesto activo más al lavadero y devuelve su id.</summary>
+    private async Task<Guid> SembrarPuestoAsync(Guid lavaderoId, string nombre)
+    {
+        await using var contexto = CrearContexto();
+
+        var puesto = Puesto.Crear(lavaderoId, nombre);
+        contexto.Puestos.Add(puesto);
+        await contexto.SaveChangesAsync();
+
+        return puesto.Id;
+    }
+
     /// <summary>Día ISO-8601 del calendario de atención (domingo = 7).</summary>
     private static int DiaIso(DateOnly fecha) =>
         fecha.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)fecha.DayOfWeek;
@@ -145,6 +157,7 @@ public sealed class SlotsTest : IClassFixture<ContenedorPostgres>, IDisposable
         {
             Assert.True(slot.disponible);
             Assert.Equal(1, slot.puestosLibres);
+            Assert.Empty(slot.puestosOcupados);
             Assert.Null(slot.motivo);
         });
     }
@@ -185,14 +198,41 @@ public sealed class SlotsTest : IClassFixture<ContenedorPostgres>, IDisposable
         Assert.False(ocupado.disponible);
         Assert.Equal(0, ocupado.puestosLibres);
         Assert.Equal("ocupado", ocupado.motivo);
+        Assert.Equal(new[] { puestoId }, ocupado.puestosOcupados);
 
         var siguiente = grilla.slots.Single(s => s.inicio == "10:30");
         Assert.True(siguiente.disponible);
         Assert.Equal(1, siguiente.puestosLibres);
+        Assert.Empty(siguiente.puestosOcupados);
         Assert.Null(siguiente.motivo);
 
         // El resto de la grilla no se ve afectado por el turno.
         Assert.Equal(23, grilla.slots.Count(s => s.disponible));
+    }
+
+    [Fact]
+    public async Task UnPuestoOcupadoSePublicaSinBloquearElSlot()
+    {
+        // Dos puestos compatibles: el turno de uno deja el horario con oferta,
+        // así que el slot sigue disponible, pero el cliente recibe qué puesto
+        // está tomado para deshabilitarlo puntualmente.
+        var (lavaderoId, puesto1, tipoLavadoId) = await SembrarAsync();
+        var puesto2 = await SembrarPuestoAsync(lavaderoId, "Puesto 2");
+        await SembrarTurnoConfirmadoAsync(lavaderoId, puesto1, tipoLavadoId, Manana, 10, 0);
+
+        using var api = CrearApi();
+        using var cliente = api.CreateClient();
+
+        var grilla = await cliente.GetFromJsonAsync<RespuestaGrilla>(
+            Url(lavaderoId, Manana, tipoLavadoId));
+
+        Assert.NotNull(grilla);
+        var slot = grilla!.slots.Single(s => s.inicio == "10:00");
+        Assert.True(slot.disponible);
+        Assert.Equal(1, slot.puestosLibres);
+        Assert.Null(slot.motivo);
+        Assert.Equal(new[] { puesto1 }, slot.puestosOcupados);
+        Assert.DoesNotContain(puesto2, slot.puestosOcupados);
     }
 
     [Fact]
@@ -380,7 +420,12 @@ public sealed class SlotsTest : IClassFixture<ContenedorPostgres>, IDisposable
     private sealed record RespuestaFranja(string apertura, string cierre);
 
     private sealed record RespuestaSlot(
-        string inicio, string fin, bool disponible, int puestosLibres, string? motivo);
+        string inicio,
+        string fin,
+        bool disponible,
+        int puestosLibres,
+        List<Guid> puestosOcupados,
+        string? motivo);
 
     private sealed record RespuestaError(string error);
 }

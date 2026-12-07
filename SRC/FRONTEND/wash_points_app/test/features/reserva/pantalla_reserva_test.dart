@@ -44,6 +44,7 @@ void main() {
     AbridorCheckoutFalso? abridor,
     Duration intervaloPolling = Duration.zero,
     CanalTiempoRealFalso? canal,
+    Duration esperaRecargaSlots = const Duration(milliseconds: 500),
   }) {
     final router = GoRouter(
       initialLocation: '/reserva',
@@ -79,6 +80,8 @@ void main() {
             abridor ?? AbridorCheckoutFalso(),
           ),
           intervaloPollingPagoProvider.overrideWithValue(intervaloPolling),
+          esperaReconexionProvider.overrideWithValue((_) => Duration.zero),
+          esperaRecargaSlotsProvider.overrideWithValue(esperaRecargaSlots),
           if (canal != null) tokenTiempoRealProvider.overrideWithValue('token'),
           if (canal != null)
             canalTiempoRealProvider.overrideWithValue(() => canal),
@@ -358,6 +361,293 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('opcion_puesto_puesto-2')), findsNothing);
+  });
+
+  testWidgets('deshabilita el puesto tomado y deja elegir el libre', (
+    tester,
+  ) async {
+    // El horario sigue disponible porque queda un puesto, pero el chip del
+    // puesto con turno solapado (online o espontáneo) no se puede elegir.
+    final catalogo = CatalogoLavadero(
+      puestos: const <PuestoResumen>[
+        PuestoResumen(id: 'puesto-1', nombre: 'Puesto 1'),
+        PuestoResumen(id: 'puesto-2', nombre: 'Puesto 2'),
+      ],
+      tipos: catalogoDeEjemplo().tipos,
+    );
+    final repositorio = RepositorioReservasFalso(
+      catalogo: catalogo,
+      grilla: grillaDeEjemplo(
+        slots: const <SlotDisponible>[
+          SlotDisponible(
+            inicio: '10:00',
+            fin: '10:30',
+            disponible: true,
+            puestosLibres: 1,
+            puestosOcupados: <String>['puesto-1'],
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(app(repositorio));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('opcion_tipo_tipo-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hoy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('opcion_slot_1000')));
+    await tester.pumpAndSettle();
+
+    final ocupado = find.byKey(const ValueKey('opcion_puesto_puesto-1'));
+    await tester.ensureVisible(ocupado);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Puesto 1 · Ocupado'), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(ocupado).onSelected, isNull);
+
+    final libre = find.byKey(const ValueKey('opcion_puesto_puesto-2'));
+    expect(tester.widget<ChoiceChip>(libre).onSelected, isNotNull);
+
+    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
+    await tester.ensureVisible(confirmar);
+    expect(tester.widget<FilledButton>(confirmar).onPressed, isNull);
+
+    await tester.ensureVisible(libre);
+    await tester.pumpAndSettle();
+    await tester.tap(libre);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(confirmar);
+    expect(tester.widget<FilledButton>(confirmar).onPressed, isNotNull);
+  });
+
+  testWidgets('cambiar a un horario donde el puesto quedó tomado limpia la '
+      'elección', (tester) async {
+    final catalogo = CatalogoLavadero(
+      puestos: const <PuestoResumen>[
+        PuestoResumen(id: 'puesto-1', nombre: 'Puesto 1'),
+        PuestoResumen(id: 'puesto-2', nombre: 'Puesto 2'),
+      ],
+      tipos: catalogoDeEjemplo().tipos,
+    );
+    final repositorio = RepositorioReservasFalso(
+      catalogo: catalogo,
+      grilla: grillaDeEjemplo(
+        slots: const <SlotDisponible>[
+          SlotDisponible(
+            inicio: '10:00',
+            fin: '10:30',
+            disponible: true,
+            puestosLibres: 2,
+          ),
+          SlotDisponible(
+            inicio: '10:30',
+            fin: '11:00',
+            disponible: true,
+            puestosLibres: 1,
+            puestosOcupados: <String>['puesto-1'],
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(app(repositorio));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('opcion_tipo_tipo-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hoy'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('opcion_slot_1000')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('opcion_puesto_puesto-1')));
+    await tester.pumpAndSettle();
+
+    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
+    await tester.ensureVisible(confirmar);
+    expect(tester.widget<FilledButton>(confirmar).onPressed, isNotNull);
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('opcion_slot_1030')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('opcion_slot_1030')));
+    await tester.pumpAndSettle();
+
+    final ocupado = find.byKey(const ValueKey('opcion_puesto_puesto-1'));
+    await tester.ensureVisible(ocupado);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Puesto 1 · Ocupado'), findsOneWidget);
+    await tester.ensureVisible(confirmar);
+    expect(tester.widget<FilledButton>(confirmar).onPressed, isNull);
+  });
+
+  testWidgets('un evento de ocupación recarga la grilla y marca el puesto '
+      'tomado', (tester) async {
+    // El turno espontáneo se crea en otra pantalla: la grilla que tenía la
+    // pantalla queda vieja. El evento del hub debe disparar un nuevo `/slots` y
+    // soltar el puesto elegido para no llegar al 409.
+    final canal = CanalTiempoRealFalso();
+    final catalogo = CatalogoLavadero(
+      puestos: const <PuestoResumen>[
+        PuestoResumen(id: 'puesto-1', nombre: 'Puesto 1'),
+        PuestoResumen(id: 'puesto-2', nombre: 'Puesto 2'),
+      ],
+      tipos: catalogoDeEjemplo().tipos,
+    );
+    final repositorio = RepositorioReservasFalso(
+      catalogo: catalogo,
+      grilla: grillaDeEjemplo(
+        slots: const <SlotDisponible>[
+          SlotDisponible(
+            inicio: '10:00',
+            fin: '10:30',
+            disponible: true,
+            puestosLibres: 2,
+          ),
+        ],
+      ),
+    );
+
+    final destino = appConRouter(
+      tester,
+      repositorio,
+      canal: canal,
+      esperaRecargaSlots: Duration.zero,
+    );
+    await tester.pumpWidget(destino.pantalla);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('opcion_tipo_tipo-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hoy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('opcion_slot_1000')));
+    await tester.pumpAndSettle();
+
+    final puesto1 = find.byKey(const ValueKey('opcion_puesto_puesto-1'));
+    await tester.ensureVisible(puesto1);
+    await tester.pumpAndSettle();
+    await tester.tap(puesto1);
+    await tester.pumpAndSettle();
+
+    final confirmar = find.byKey(const ValueKey('boton_confirmar_reserva'));
+    await tester.ensureVisible(confirmar);
+    expect(tester.widget<FilledButton>(confirmar).onPressed, isNotNull);
+
+    // La grilla vigente ya trae el puesto tomado. El id llega con mayúsculas y
+    // espacios a propósito: la comparación es normalizada.
+    repositorio.grilla = grillaDeEjemplo(
+      slots: const <SlotDisponible>[
+        SlotDisponible(
+          inicio: '10:00',
+          fin: '10:30',
+          disponible: true,
+          puestosLibres: 1,
+          puestosOcupados: <String>[' PUESTO-1 '],
+        ),
+      ],
+    );
+
+    canal.emitir(
+      EventoTiempoReal(
+        tipo: 'disponibilidad_actualizada',
+        lavaderoId: 'lav-1',
+        turnoId: 'turno-otro',
+        puestoId: 'puesto-1',
+        origen: 'espontanea',
+        estado: 'confirmado',
+        desdeUtc: DateTime.utc(2026, 10, 29, 13),
+        hastaUtc: DateTime.utc(2026, 10, 29, 13, 30),
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pumpAndSettle();
+
+    expect(repositorio.slotsPedidos, hasLength(2));
+    expect(find.text('Puesto 1 · Ocupado'), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(puesto1).onSelected, isNull);
+    expect(
+      tester
+          .widget<ChoiceChip>(
+            find.byKey(const ValueKey('opcion_puesto_puesto-2')),
+          )
+          .onSelected,
+      isNotNull,
+    );
+
+    await tester.ensureVisible(confirmar);
+    expect(tester.widget<FilledButton>(confirmar).onPressed, isNull);
+  });
+
+  testWidgets('un evento de otro lavadero no recarga la grilla', (
+    tester,
+  ) async {
+    final canal = CanalTiempoRealFalso();
+    final catalogo = CatalogoLavadero(
+      puestos: const <PuestoResumen>[
+        PuestoResumen(id: 'puesto-1', nombre: 'Puesto 1'),
+        PuestoResumen(id: 'puesto-2', nombre: 'Puesto 2'),
+      ],
+      tipos: catalogoDeEjemplo().tipos,
+    );
+    final repositorio = RepositorioReservasFalso(
+      catalogo: catalogo,
+      grilla: grillaDeEjemplo(
+        slots: const <SlotDisponible>[
+          SlotDisponible(
+            inicio: '10:00',
+            fin: '10:30',
+            disponible: true,
+            puestosLibres: 2,
+          ),
+        ],
+      ),
+    );
+
+    final destino = appConRouter(
+      tester,
+      repositorio,
+      canal: canal,
+      esperaRecargaSlots: Duration.zero,
+    );
+    await tester.pumpWidget(destino.pantalla);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('opcion_tipo_tipo-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hoy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('opcion_slot_1000')));
+    await tester.pumpAndSettle();
+
+    final pedidos = repositorio.slotsPedidos.length;
+
+    canal.emitir(
+      EventoTiempoReal(
+        tipo: 'disponibilidad_actualizada',
+        lavaderoId: 'lav-otro',
+        turnoId: 'turno-otro',
+        puestoId: 'puesto-1',
+        origen: 'espontanea',
+        estado: 'confirmado',
+        desdeUtc: DateTime.utc(2026, 10, 29, 13),
+        hastaUtc: DateTime.utc(2026, 10, 29, 13, 30),
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+
+    expect(repositorio.slotsPedidos, hasLength(pedidos));
+    expect(find.text('Puesto 1 · Ocupado'), findsNothing);
   });
 
   testWidgets('un día sin atención muestra que el lavadero está cerrado', (

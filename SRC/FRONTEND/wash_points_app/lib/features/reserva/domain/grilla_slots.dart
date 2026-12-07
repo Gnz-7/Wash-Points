@@ -30,6 +30,7 @@ class SlotDisponible {
     required this.fin,
     required this.disponible,
     required this.puestosLibres,
+    this.puestosOcupados = const <String>[],
     this.motivo,
   });
 
@@ -38,6 +39,7 @@ class SlotDisponible {
     fin: _texto(json['fin']),
     disponible: json['disponible'] as bool? ?? false,
     puestosLibres: _entero(json['puestosLibres']),
+    puestosOcupados: _listaTexto(json['puestosOcupados']),
     motivo: _textoOpcional(json['motivo']),
   );
 
@@ -51,6 +53,11 @@ class SlotDisponible {
 
   /// Puestos activos y compatibles que quedan libres en ese intervalo.
   final int puestosLibres;
+
+  /// Ids de los puestos compatibles con un turno que solapa el slot. El origen
+  /// del turno (online o espontáneo) no cambia el cálculo; sirve para
+  /// deshabilitar el puesto puntual aunque el horario siga disponible.
+  final List<String> puestosOcupados;
 
   /// `ocupado`, `anticipacion`, `sin_puesto` o `null` si está disponible.
   final String? motivo;
@@ -125,6 +132,10 @@ String? _textoOpcional(Object? valor) =>
     valor is String && valor.isNotEmpty ? valor : null;
 
 int _entero(Object? valor) => valor is num ? valor.toInt() : 0;
+
+List<String> _listaTexto(Object? valor) => valor is List
+    ? valor.whereType<String>().toList(growable: false)
+    : const <String>[];
 
 List<Map<String, dynamic>> _lista(Object? valor) => valor is List
     ? valor.whereType<Map<String, dynamic>>().toList(growable: false)

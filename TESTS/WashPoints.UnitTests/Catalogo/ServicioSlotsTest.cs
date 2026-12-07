@@ -55,12 +55,14 @@ public sealed class ServicioSlotsTest
         Assert.Equal(30, grilla.DuracionMinutos);
         Assert.Equal(
             [
-                new SlotCalculado(new TimeOnly(8, 0), new TimeOnly(8, 30), true, 1, null),
-                new SlotCalculado(new TimeOnly(8, 30), new TimeOnly(9, 0), true, 1, null),
-                new SlotCalculado(new TimeOnly(9, 0), new TimeOnly(9, 30), true, 1, null),
-                new SlotCalculado(new TimeOnly(9, 30), new TimeOnly(10, 0), true, 1, null),
+                (new TimeOnly(8, 0), new TimeOnly(8, 30), true, 1, (string?)null),
+                (new TimeOnly(8, 30), new TimeOnly(9, 0), true, 1, (string?)null),
+                (new TimeOnly(9, 0), new TimeOnly(9, 30), true, 1, (string?)null),
+                (new TimeOnly(9, 30), new TimeOnly(10, 0), true, 1, (string?)null),
             ],
-            grilla.Slots);
+            grilla.Slots.Select(slot =>
+                (slot.Inicio, slot.Fin, slot.Disponible, slot.PuestosLibres, slot.Motivo)));
+        Assert.All(grilla.Slots, slot => Assert.Empty(slot.PuestosOcupados));
     }
 
     [Fact]
@@ -117,11 +119,39 @@ public sealed class ServicioSlotsTest
         Assert.False(primero.Disponible);
         Assert.Equal(0, primero.PuestosLibres);
         Assert.Equal("ocupado", primero.Motivo);
+        Assert.Equal(
+            contexto.Puestos.Select(puesto => puesto.Id).OrderBy(id => id),
+            primero.PuestosOcupados.OrderBy(id => id));
 
         var segundo = grilla.Slots[1];
         Assert.True(segundo.Disponible);
         Assert.Equal(2, segundo.PuestosLibres);
         Assert.Null(segundo.Motivo);
+        Assert.Empty(segundo.PuestosOcupados);
+    }
+
+    [Fact]
+    public async Task UnPuestoOcupadoSeListaSinBloquearElSlot()
+    {
+        // Con dos puestos compatibles, el turno del primero no deja el horario
+        // sin oferta: el slot sigue disponible, pero el cliente tiene que poder
+        // ver cuál está tomado para no elegirlo (409 al confirmar).
+        var contexto = new Contexto(
+            cantidadPuestos: 2,
+            turnos: puestos => [TurnoConfirmado(puestos[0].Id, 8, 0, 8, 30)]);
+
+        var grilla = await contexto.ObtenerAsync(Sabado);
+
+        var primero = grilla.Slots[0];
+        Assert.True(primero.Disponible);
+        Assert.Equal(1, primero.PuestosLibres);
+        Assert.Null(primero.Motivo);
+        Assert.Equal(new[] { contexto.Puestos[0].Id }, primero.PuestosOcupados);
+
+        var segundo = grilla.Slots[1];
+        Assert.True(segundo.Disponible);
+        Assert.Equal(2, segundo.PuestosLibres);
+        Assert.Empty(segundo.PuestosOcupados);
     }
 
     [Fact]
