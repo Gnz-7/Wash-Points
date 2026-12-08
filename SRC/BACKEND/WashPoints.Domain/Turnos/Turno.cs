@@ -139,6 +139,15 @@ public sealed class Turno
     /// de negocio: su propósito es que un reintento del cliente no duplique
     /// turnos. Ver SPECS/slice-01 §3 (captura de 23P01 y 23505).
     ///
+    /// <para>
+    /// <b>Invariante:</b> la clave sólo vive mientras el turno es un intento
+    /// <i>vivo</i>. <see cref="TransicionarA"/> la libera al entrar en un estado
+    /// terminal, porque un turno cancelado, expirado, no presentado o finalizado
+    /// ya no representa un intento de reserva y no debe bloquear uno nuevo sobre
+    /// el mismo puesto y horario. El índice único parcial sigue detectando los
+    /// reintentos de un intento vivo.
+    /// </para>
+    ///
     /// <c>null</c> cuando no hay intento de reserva: el índice único parcial
     /// (<c>WHERE idempotency_key IS NOT NULL</c>) lo excluye, de modo que los
     /// turnos creados sin reserva (p. ej. demanda espontánea de slice-00) no
@@ -309,6 +318,13 @@ public sealed class Turno
         else if (EsTerminal(destino))
         {
             CerradoEn = DateTime.UtcNow;
+
+            // El intento de reserva muere con el turno: liberar la clave es lo
+            // que permite volver a reservar el mismo puesto y horario. Si se
+            // conservara, el índice único parcial la tomaría por un reintento
+            // del turno cerrado y la reserva devolvería el original sin
+            // `initPoint` (SPECS/slice-01 §3).
+            IdempotencyKey = null;
         }
     }
 

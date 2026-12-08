@@ -132,6 +132,34 @@ void main() {
 
       expect(resultado.estado, EstadoUbicacion.noDisponible);
     });
+
+    test('en web sin HTTPS explica el motivo y no toca la plataforma', () async {
+      final plataforma = PlataformaFalsa();
+      final servicio = ServicioUbicacionGeolocator(
+        esWeb: true,
+        origenSeguro: false,
+        plataforma: plataforma,
+      );
+
+      final resultado = await servicio.obtenerUbicacion();
+
+      expect(resultado.estado, EstadoUbicacion.noDisponible);
+      expect(resultado.mensaje, contains('HTTPS'));
+      expect(plataforma.consultasPermiso, 0);
+    });
+
+    test('un Error de la plataforma se degrada a noDisponible', () async {
+      final plataforma = PlataformaFalsa()
+        ..errorAlActual = UnsupportedError('sin geolocation');
+      final servicio = ServicioUbicacionGeolocator(
+        esWeb: true,
+        plataforma: plataforma,
+      );
+
+      final resultado = await servicio.obtenerUbicacion();
+
+      expect(resultado.estado, EstadoUbicacion.noDisponible);
+    });
   });
 
   test('permisoConcedido es silencioso y refleja el permiso actual', () async {
@@ -147,6 +175,17 @@ void main() {
     plataforma.permiso = EstadoPermisoUbicacion.denegado;
     expect(await servicio.permisoConcedido(), isFalse);
     expect(plataforma.solicitudes, 0);
+  });
+
+  test('permisoConcedido devuelve false si la plataforma falla', () async {
+    final plataforma = PlataformaFalsa()
+      ..errorAlVerificar = UnsupportedError('sin permissions');
+    final servicio = ServicioUbicacionGeolocator(
+      esWeb: true,
+      plataforma: plataforma,
+    );
+
+    expect(await servicio.permisoConcedido(), isFalse);
   });
 
   test('abrir ajustes está disponible en móvil y no en web', () async {
@@ -173,6 +212,8 @@ class PlataformaFalsa implements PlataformaUbicacion {
   PosicionCruda? actual;
   List<PosicionCruda> emitidas = const [];
   Object? errorDelStream;
+  Object? errorAlActual;
+  Object? errorAlVerificar;
   bool usarControlador = false;
 
   int consultasPermiso = 0;
@@ -188,6 +229,10 @@ class PlataformaFalsa implements PlataformaUbicacion {
   @override
   Future<EstadoPermisoUbicacion> verificarPermiso() async {
     consultasPermiso++;
+    final fallo = errorAlVerificar;
+    if (fallo != null) {
+      throw fallo;
+    }
     return permiso;
   }
 
@@ -199,8 +244,13 @@ class PlataformaFalsa implements PlataformaUbicacion {
   }
 
   @override
-  Future<PosicionCruda?> posicionActual({required Duration limite}) async =>
-      actual;
+  Future<PosicionCruda?> posicionActual({required Duration limite}) async {
+    final fallo = errorAlActual;
+    if (fallo != null) {
+      throw fallo;
+    }
+    return actual;
+  }
 
   @override
   Future<PosicionCruda?> ultimaPosicion() async => ultima;

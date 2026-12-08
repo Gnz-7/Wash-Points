@@ -187,6 +187,46 @@ public sealed class EndpointReservaTest : IClassFixture<ContenedorPostgres>, IDi
         Assert.Equal(HttpStatusCode.Conflict, segundo.StatusCode);
     }
 
+    /// <summary>
+    /// Cancelar libera el slot y la clave de idempotencia: el mismo cliente puede
+    /// volver a reservar el mismo puesto y horario y recibe un turno nuevo con su
+    /// propio checkout (SPECS/slice-01 §3).
+    /// </summary>
+    [Fact]
+    public async Task TrasCancelarSePuedeReservarDeNuevoElMismoSlot()
+    {
+        var (lavaderoId, puestoId, tipoId, clienteId) = await SembrarAsync();
+        var pasarela = new PasarelaPagosFakeSimulada();
+        using var api = CrearApi(pasarela);
+
+        // El token de cliente lleva el mismo id del cuerpo: la cancelación
+        // resuelve la propiedad del turno desde el token (D-06.3).
+        using var cliente = api.CrearClienteDeCliente(clienteId);
+
+        var alta = await cliente.PostAsJsonAsync(
+            $"/api/lavaderos/{lavaderoId}/turnos",
+            Cuerpo(puestoId, tipoId, clienteId, Inicio(10)));
+        Assert.Equal(HttpStatusCode.Created, alta.StatusCode);
+        var primero = await alta.Content.ReadFromJsonAsync<RespuestaTurno>();
+        Assert.NotNull(primero);
+
+        var cancelacion = await cliente.PostAsync(
+            $"/api/turnos/{primero!.id}/cancelar",
+            content: null);
+        Assert.Equal(HttpStatusCode.OK, cancelacion.StatusCode);
+
+        var reintento = await cliente.PostAsJsonAsync(
+            $"/api/lavaderos/{lavaderoId}/turnos",
+            Cuerpo(puestoId, tipoId, clienteId, Inicio(10)));
+
+        Assert.Equal(HttpStatusCode.Created, reintento.StatusCode);
+        var segundo = await reintento.Content.ReadFromJsonAsync<RespuestaTurno>();
+        Assert.NotNull(segundo);
+        Assert.NotEqual(primero.id, segundo!.id);
+        Assert.Equal("pendiente_pago", segundo.estado);
+        Assert.False(string.IsNullOrWhiteSpace(segundo.initPoint));
+    }
+
     [Fact]
     public async Task UnRequestInvalidoDevuelve400()
     {

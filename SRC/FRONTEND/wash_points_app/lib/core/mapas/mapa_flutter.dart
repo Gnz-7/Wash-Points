@@ -182,9 +182,16 @@ class _MapaWidgetState extends State<_MapaWidget> {
       marcadores.add(
         Marker(
           point: LatLng(posicion.latitud, posicion.longitud),
-          width: MarcadorUsuario.diametroHalo,
-          height: MarcadorUsuario.diametroHalo,
-          alignment: Alignment.center,
+          width: MarcadorUsuario.ancho,
+          height: MarcadorUsuario.alto,
+          // El ancla se calcula para que el centro del punto azul caiga en la
+          // coordenada aunque la etiqueta ocupe la parte superior (D-21.7).
+          alignment: Marker.computePixelAlignment(
+            width: MarcadorUsuario.ancho,
+            height: MarcadorUsuario.alto,
+            left: MarcadorUsuario.ancho / 2,
+            top: MarcadorUsuario.centroDesdeArriba,
+          ),
           child: const MarcadorUsuario(),
         ),
       );

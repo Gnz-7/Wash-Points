@@ -59,6 +59,26 @@ void main() {
     );
   });
 
+  test('si el alta devuelve un turno terminal no queda esperando el pago', () async {
+    // El backend puede devolver un turno ya cerrado (por ejemplo, una reserva
+    // que reutilizó). Sin `initPoint` no hay checkout posible: la fase tiene que
+    // reflejar el estado del servidor, no asumir «falta pagar».
+    final repositorio = RepositorioReservasFalso(
+      creada: reservaDeEjemplo(
+        estado: EstadoReserva.cancelada,
+        initPoint: null,
+      ),
+    );
+    final c = contenedor(repositorio, AbridorCheckoutFalso());
+
+    await confirmar(c);
+
+    final estado = c.read(reservaProvider('lav-1'));
+    expect(estado.fase, FaseReserva.rechazada);
+    expect(estado.esperandoPago, isFalse);
+    expect(estado.reserva?.initPoint, isNull);
+  });
+
   test('abrir el checkout no confirma el turno', () async {
     final repositorio = RepositorioReservasFalso();
     final abridor = AbridorCheckoutFalso();

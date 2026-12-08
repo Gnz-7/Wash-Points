@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +17,7 @@ import 'package:wash_points_app/features/busqueda/presentation/busqueda_notifier
 import 'package:wash_points_app/features/busqueda/presentation/pantalla_busqueda.dart';
 import 'package:wash_points_app/features/busqueda/presentation/ruta_notifier.dart';
 
+import '../../soporte/mapa_controlador_falso.dart';
 import '../../soporte/repositorio_busqueda_falso.dart';
 import '../../soporte/servicio_ubicacion_falso.dart';
 
@@ -73,6 +76,7 @@ void main() {
     RepositorioBusquedaFalso repositorio, {
     bool asentar = true,
     List<Override> extra = const <Override>[],
+    MapaControladorFalso? controlador,
   }) async {
     final mapa = MapaFalso();
     await tester.pumpWidget(
@@ -82,6 +86,8 @@ void main() {
           entornoProvider.overrideWithValue(entorno),
           proveedorMapasProvider.overrideWithValue(mapa),
           debounceRutaProvider.overrideWithValue(Duration.zero),
+          if (controlador != null)
+            mapaControladorProvider.overrideWithValue(controlador),
           ...extra,
         ],
         child: const MaterialApp(home: PantallaBusqueda()),
@@ -504,10 +510,11 @@ void main() {
     );
   });
 
-  testWidgets('el FAB centra y activa el seguimiento de la posición', (
+  testWidgets('el FAB centra al zoom 16 y activa el seguimiento', (
     tester,
   ) async {
     final servicio = ServicioUbicacionFalso(permiso: true);
+    final controlador = MapaControladorFalso();
     final mapa = await montar(
       tester,
       RepositorioBusquedaFalso(
@@ -518,6 +525,7 @@ void main() {
           ),
         ],
       ),
+      controlador: controlador,
       extra: <Override>[servicioUbicacionProvider.overrideWithValue(servicio)],
     );
 
@@ -535,12 +543,194 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(mapa.posicionUsuario, isNotNull);
+    expect(controlador.centrados, isEmpty);
 
     await tester.tap(find.byKey(const ValueKey('boton_centrar_mapa')));
     await tester.pumpAndSettle();
 
     expect(mapa.siguiendo, isTrue);
-    expect(mapa.controlador, isA<MapaControladorFlutter>());
+    expect(controlador.centrados, hasLength(1));
+    expect(controlador.centrados.single.zoom, zoomUbicacionUsuario);
+    expect(controlador.centrados.single.latitud, -34.6037);
+    expect(controlador.centrados.single.longitud, -58.3816);
+  });
+
+  testWidgets('el primer toque pide la ubicación, la centra y sigue', (
+    tester,
+  ) async {
+    final servicio = ServicioUbicacionFalso(
+      resultado: const ResultadoUbicacion(
+        estado: EstadoUbicacion.concedida,
+        latitud: -34.6037,
+        longitud: -58.3816,
+      ),
+    );
+    final controlador = MapaControladorFalso();
+    final mapa = await montar(
+      tester,
+      RepositorioBusquedaFalso(
+        resultados: <ResultadoBusqueda>[
+          resultadoCon(
+            radioMetros: 5000,
+            lavaderos: <LavaderoCercano>[lavadero],
+          ),
+        ],
+      ),
+      controlador: controlador,
+      extra: <Override>[servicioUbicacionProvider.overrideWithValue(servicio)],
+    );
+
+    expect(servicio.vecesSeguir, 0);
+
+    await tester.tap(find.byKey(const ValueKey('boton_centrar_mapa')));
+    await tester.pumpAndSettle();
+
+    expect(servicio.pedidosObtener, 1);
+    expect(mapa.posicionUsuario?.latitud, -34.6037);
+    expect(controlador.centrados.single.zoom, zoomUbicacionUsuario);
+    expect(servicio.vecesSeguir, 1);
+  });
+
+  testWidgets('mientras pide la ubicación el FAB muestra un spinner', (
+    tester,
+  ) async {
+    final espera = Completer<ResultadoUbicacion>();
+    final servicio = ServicioUbicacionFalso()..espera = espera.future;
+    await montar(
+      tester,
+      RepositorioBusquedaFalso(
+        resultados: <ResultadoBusqueda>[
+          resultadoCon(
+            radioMetros: 5000,
+            lavaderos: <LavaderoCercano>[lavadero],
+          ),
+        ],
+      ),
+      extra: <Override>[servicioUbicacionProvider.overrideWithValue(servicio)],
+    );
+
+    await tester.tap(find.byKey(const ValueKey('boton_centrar_mapa')));
+    await tester.pump();
+
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('boton_centrar_mapa')),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsOneWidget,
+    );
+
+    espera.complete(
+      const ResultadoUbicacion(estado: EstadoUbicacion.noDisponible),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('boton_centrar_mapa')),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('sin ubicación avisa la causa y ofrece reintentar', (
+    tester,
+  ) async {
+    final servicio = ServicioUbicacionFalso(
+      resultado: const ResultadoUbicacion(estado: EstadoUbicacion.noDisponible),
+    );
+    await montar(
+      tester,
+      RepositorioBusquedaFalso(
+        resultados: <ResultadoBusqueda>[
+          resultadoCon(
+            radioMetros: 5000,
+            lavaderos: <LavaderoCercano>[lavadero],
+          ),
+        ],
+      ),
+      extra: <Override>[servicioUbicacionProvider.overrideWithValue(servicio)],
+    );
+
+    await tester.tap(find.byKey(const ValueKey('boton_mi_ubicacion')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('No pudimos obtener tu ubicación. Buscá por dirección.'),
+      findsOneWidget,
+    );
+    expect(find.text('Reintentar'), findsOneWidget);
+
+    servicio.resultado = const ResultadoUbicacion(
+      estado: EstadoUbicacion.concedida,
+      latitud: -34.6037,
+      longitud: -58.3816,
+    );
+    await tester.tap(find.text('Reintentar'));
+    await tester.pumpAndSettle();
+
+    expect(servicio.pedidosObtener, 2);
+  });
+
+  testWidgets('permiso bloqueado ofrece ajustes y no reintentar', (
+    tester,
+  ) async {
+    await montar(
+      tester,
+      RepositorioBusquedaFalso(
+        resultados: <ResultadoBusqueda>[
+          resultadoCon(
+            radioMetros: 5000,
+            lavaderos: <LavaderoCercano>[lavadero],
+          ),
+        ],
+      ),
+      extra: <Override>[
+        servicioUbicacionProvider.overrideWithValue(
+          ServicioUbicacionFalso(
+            resultado: const ResultadoUbicacion(
+              estado: EstadoUbicacion.denegadaPermanentemente,
+            ),
+          ),
+        ),
+      ],
+    );
+
+    await tester.tap(find.byKey(const ValueKey('boton_mi_ubicacion')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Abrir ajustes'), findsOneWidget);
+    expect(find.text('Reintentar'), findsNothing);
+  });
+
+  testWidgets('un Error de la plataforma no deja el botón sin respuesta', (
+    tester,
+  ) async {
+    final servicio = ServicioUbicacionFalso()
+      ..errorAlObtener = StateError('sin geolocalización');
+    await montar(
+      tester,
+      RepositorioBusquedaFalso(
+        resultados: <ResultadoBusqueda>[
+          resultadoCon(
+            radioMetros: 5000,
+            lavaderos: <LavaderoCercano>[lavadero],
+          ),
+        ],
+      ),
+      extra: <Override>[servicioUbicacionProvider.overrideWithValue(servicio)],
+    );
+
+    await tester.tap(find.byKey(const ValueKey('boton_centrar_mapa')));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.textContaining('No pudimos obtener tu ubicación'),
+      findsOneWidget,
+    );
+    expect(find.text('Reintentar'), findsOneWidget);
   });
 
   testWidgets('arrastrar el mapa desactiva el auto-seguimiento', (

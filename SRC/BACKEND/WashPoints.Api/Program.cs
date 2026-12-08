@@ -334,12 +334,25 @@ builder.Services.AddHostedService<WashPoints.Api.WorkerReservas>();
 builder.Services.AddHostedService<WashPoints.Api.WorkerAgenda>();
 
 // Worker de ejecución de reembolsos (slice-15 T-157): pendiente -> procesado/fallido.
-// Sólo se registra con credenciales de la app de MP: sin ellas no puede haber
-// pagos aprobados (el webhook exige su firma) y un tick marcaría fallidos
-// fantasmas en desarrollo (slice-20 D-20.6: el arranque nunca se bloquea).
-if (opcionesMercadoPago.ClavesFaltantes().Count == 0)
+// Se registra con las credenciales que el reintegro necesita de verdad (sección
+// MercadoPago: la app OAuth para refrescar tokens y la clave que los descifra).
+// `Pagos:AccessToken` ya no cuenta: desde el slice-20 es obsoleto y no
+// interviene en ningún cobro (D-20.6). Sin credenciales de cobro no puede haber
+// pagos aprobados que reembolsar, así que el arranque no se bloquea: sólo se
+// avisa qué falta (AGENTS §3.4: nombres, nunca valores).
+var faltantesDeCobro = opcionesVinculacionMp.CredencialesDeCobroFaltantes();
+if (faltantesDeCobro.Count == 0)
 {
     builder.Services.AddHostedService<WashPoints.Api.WorkerReembolsos>();
+}
+else
+{
+    using var loggerFactory = LoggerFactory.Create(logging => logging.AddConsole());
+    loggerFactory.CreateLogger("WashPoints.Reembolsos").LogWarning(
+        "No se registra el worker de reembolsos: faltan credenciales de cobro de "
+        + "Mercado Pago ({Faltantes}). Los reintegros de la seña quedarán "
+        + "pendientes hasta configurarlas.",
+        string.Join(", ", faltantesDeCobro));
 }
 
 // Sincronización en tiempo real (RB-2, slice-03 T-38): SignalR más el

@@ -92,6 +92,35 @@ void main() {
     expect(find.byType(MarcadorUsuario), findsOneWidget);
   });
 
+  testWidgets('la etiqueta «Tu ubicación» es visible y ancla el punto', (
+    tester,
+  ) async {
+    await montar(
+      tester,
+      posicion: const PosicionUsuario(latitud: -34.6, longitud: -58.38),
+    );
+
+    expect(find.text('Tu ubicación'), findsOneWidget);
+
+    final capa = tester.widget<MarkerLayer>(find.byType(MarkerLayer));
+    final marcadorUsuario = capa.markers.firstWhere(
+      (m) => m.child is MarcadorUsuario,
+    );
+
+    expect(marcadorUsuario.width, MarcadorUsuario.ancho);
+    expect(marcadorUsuario.height, MarcadorUsuario.alto);
+    expect(marcadorUsuario.alignment!.x, 0);
+    // El ancla deja el centro del punto azul sobre la coordenada.
+    expect(
+      marcadorUsuario.alignment!.y,
+      closeTo(
+        (MarcadorUsuario.diametroHalo - MarcadorUsuario.alto) /
+            MarcadorUsuario.alto,
+        1e-9,
+      ),
+    );
+  });
+
   testWidgets('sin ruta no hay polilínea', (tester) async {
     await montar(tester);
 

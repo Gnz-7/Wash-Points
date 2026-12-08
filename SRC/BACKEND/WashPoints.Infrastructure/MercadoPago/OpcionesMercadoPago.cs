@@ -19,7 +19,9 @@ public sealed class OpcionesMercadoPago
     /// <summary>
     /// Obsoleto (slice-20): la reserva usa el token del lavadero. Se conserva
     /// la propiedad para no romper configuraciones existentes; sólo la lee
-    /// <see cref="ClavesFaltantes"/> (condición del worker de reembolsos).
+    /// <see cref="ClavesFaltantes"/> (diagnóstico de configuración). El worker
+    /// de reembolsos ya no depende de ella: su condición es
+    /// <c>OpcionesVinculacionMp.CredencialesDeCobroFaltantes()</c>.
     /// </summary>
     // Sin [Obsolete]: el proyecto trata los warnings como errores (CS0618) y la
     // propiedad sigue leyéndose en ClavesFaltantes.
@@ -46,8 +48,11 @@ public sealed class OpcionesMercadoPago
     public string UrlRetorno { get; init; } = "https://washpoints.app/pago";
 
     /// <summary>
-    /// Claves obligatorias que faltan. Devuelve los nombres de configuración,
-    /// nunca los valores, para que el mensaje de error sea seguro de loguear.
+    /// Claves de la sección <c>Pagos</c> que faltan, como diagnóstico de
+    /// configuración. Devuelve los nombres, nunca los valores, para que el
+    /// mensaje sea seguro de loguear. No condiciona ningún worker desde el
+    /// slice-20 (D-20.6): el reintegro depende de
+    /// <c>OpcionesVinculacionMp.CredencialesDeCobroFaltantes()</c>.
     /// </summary>
     public IReadOnlyList<string> ClavesFaltantes()
     {

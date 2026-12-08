@@ -14,6 +14,13 @@ class ServicioUbicacionFalso implements ServicioUbicacion {
   /// Lo que devuelve [obtenerUbicacion] (gesto explícito).
   ResultadoUbicacion resultado;
 
+  /// Si está seteado, [obtenerUbicacion] espera este future antes de responder.
+  /// Sirve para observar el estado de carga de la pantalla.
+  Future<ResultadoUbicacion>? espera;
+
+  /// Si está seteado, [obtenerUbicacion] lo lanza (incluye `Error`).
+  Object? errorAlObtener;
+
   /// Lo que devuelve [permisoConcedido] (consulta silenciosa).
   bool permiso;
 
@@ -30,6 +37,14 @@ class ServicioUbicacionFalso implements ServicioUbicacion {
   @override
   Future<ResultadoUbicacion> obtenerUbicacion() async {
     pedidosObtener++;
+    final pendiente = espera;
+    if (pendiente != null) {
+      return pendiente;
+    }
+    final fallo = errorAlObtener;
+    if (fallo != null) {
+      throw fallo;
+    }
     return resultado;
   }
 

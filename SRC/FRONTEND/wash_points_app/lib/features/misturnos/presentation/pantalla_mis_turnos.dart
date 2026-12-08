@@ -607,7 +607,28 @@ Future<void> _confirmarCancelacion(
 
   if (confirmado ?? false) {
     // Rechazo o éxito, el notifier conserva la lista (CA-14.15).
-    await ref.read(misTurnosProvider.notifier).cancelar(turno.turnoId);
+    final cancelado =
+        await ref.read(misTurnosProvider.notifier).cancelar(turno.turnoId);
+
+    if (!cancelado || !context.mounted) {
+      return;
+    }
+
+    // El reintegro lo ejecuta el worker en segundo plano, así que el aviso
+    // dice lo que está pasando —no promete que el dinero ya volvió— y la
+    // tarjeta pasa a «Reintegro procesado» cuando el sondeo lo confirma.
+    final mensaje = turno.reembolsoEstimado > 0
+        ? 'Cancelación confirmada. El reintegro de '
+            '${_importe(turno.reembolsoEstimado)} se está procesando en '
+            'Mercado Pago.'
+        : 'Cancelación confirmada. Este turno no tiene reintegro de seña.';
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        key: const ValueKey('aviso_cancelacion'),
+        content: Text(mensaje),
+      ),
+    );
   }
 }
 

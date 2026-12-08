@@ -4,6 +4,7 @@ using WashPoints.Domain.Ocupacion;
 using WashPoints.Domain.Puertos;
 using WashPoints.Domain.Reembolsos;
 using WashPoints.Domain.Turnos;
+using WashPoints.Infrastructure.MercadoPago;
 
 namespace WashPoints.UnitTests.Reembolsos;
 
@@ -275,6 +276,68 @@ public sealed class ProcesarReembolsosServicioTest
         Assert.Equal("token-fresco", pasarela.UltimoToken);
     }
 
+    [Fact]
+    public async Task UnTokenIlegibleMarcaLaFilaFallidaSinAbortarElLote()
+    {
+        var reembolso = Pendiente();
+        var repositorio = new RepositorioFalso(reembolso, pagoId: "77");
+        var pasarela = new PasarelaFalsa();
+        var tokensMp = new TokensFalso
+        {
+            ExcepcionAlObtener = new TokenMpInvalidoException(
+                "El token cifrado no pudo descifrarse."),
+        };
+
+        var resultado = await Servicio(repositorio, pasarela, tokensMp: tokensMp)
+            .EjecutarTickAsync(CancellationToken.None);
+
+        Assert.Equal(1, resultado.Fallidos);
+        Assert.Equal(EstadoReembolso.Fallido, reembolso.Estado);
+        Assert.Contains("descifrar", reembolso.UltimoError);
+        Assert.Equal(0, pasarela.ReembolsosSolicitados);
+    }
+
+    [Fact]
+    public async Task LaFaltaDeLaClaveDeCifradoMarcaLaFilaFallida()
+    {
+        var reembolso = Pendiente();
+        var repositorio = new RepositorioFalso(reembolso, pagoId: "77");
+        var pasarela = new PasarelaFalsa();
+        var tokensMp = new TokensFalso
+        {
+            ExcepcionAlObtener = new InvalidOperationException(
+                "No hay clave de cifrado configurada (MercadoPago:ClaveTokens)."),
+        };
+
+        var resultado = await Servicio(repositorio, pasarela, tokensMp: tokensMp)
+            .EjecutarTickAsync(CancellationToken.None);
+
+        Assert.Equal(1, resultado.Fallidos);
+        Assert.Equal(EstadoReembolso.Fallido, reembolso.Estado);
+        Assert.Contains("token de cobro", reembolso.UltimoError);
+        Assert.Equal(0, pasarela.ReembolsosSolicitados);
+    }
+
+    [Fact]
+    public async Task UnaAppSinConfigurarMarcaLaFilaFallidaSinAbortarElLote()
+    {
+        var reembolso = Pendiente();
+        var repositorio = new RepositorioFalso(reembolso, pagoId: "77");
+        var pasarela = new PasarelaFalsa();
+        var tokensMp = new TokensFalso
+        {
+            ExcepcionAlObtener = new MercadoPagoNoConfiguradoException(),
+        };
+
+        var resultado = await Servicio(repositorio, pasarela, tokensMp: tokensMp)
+            .EjecutarTickAsync(CancellationToken.None);
+
+        Assert.Equal(1, resultado.Fallidos);
+        Assert.Equal(EstadoReembolso.Fallido, reembolso.Estado);
+        Assert.Contains("no está configurada", reembolso.UltimoError);
+        Assert.Equal(0, pasarela.ReembolsosSolicitados);
+    }
+
     private sealed class RepositorioFalso(Reembolso? reembolso, string? pagoId) : IReembolsoRepositorio
     {
         public int Guardados { get; private set; }
@@ -411,10 +474,19 @@ public sealed class ProcesarReembolsosServicioTest
     private sealed class TokensFalso : IObtenedorTokensMp
     {
         public bool LanzarNoVinculado { get; init; }
+
+        /// <summary>Fallo del puerto de tokens: descifrado, clave o configuración.</summary>
+        public Exception? ExcepcionAlObtener { get; init; }
+
         public int RefrescosPedidos { get; private set; }
 
         public Task<string> ObtenerTokenVigenteAsync(Guid lavaderoId, CancellationToken ct)
         {
+            if (ExcepcionAlObtener is not null)
+            {
+                throw ExcepcionAlObtener;
+            }
+
             if (LanzarNoVinculado)
             {
                 throw new MercadoPagoNoVinculadoException("sin vínculo");

@@ -11,15 +11,33 @@ class PlataformaGeolocator implements PlataformaUbicacion {
   const PlataformaGeolocator();
 
   @override
-  Future<bool> servicioActivo() => Geolocator.isLocationServiceEnabled();
+  Future<bool> servicioActivo() async {
+    try {
+      return await Geolocator.isLocationServiceEnabled();
+    } on Object {
+      return false;
+    }
+  }
 
   @override
-  Future<EstadoPermisoUbicacion> verificarPermiso() async =>
-      _mapear(await Geolocator.checkPermission());
+  Future<EstadoPermisoUbicacion> verificarPermiso() async {
+    try {
+      return _mapear(await Geolocator.checkPermission());
+    } on Object {
+      // En web sin contexto seguro `navigator.permissions` no existe y el
+      // paquete lanza un `Error`: se degrada, nunca se propaga.
+      return EstadoPermisoUbicacion.indeterminado;
+    }
+  }
 
   @override
-  Future<EstadoPermisoUbicacion> solicitarPermiso() async =>
-      _mapear(await Geolocator.requestPermission());
+  Future<EstadoPermisoUbicacion> solicitarPermiso() async {
+    try {
+      return _mapear(await Geolocator.requestPermission());
+    } on Object {
+      return EstadoPermisoUbicacion.indeterminado;
+    }
+  }
 
   @override
   Future<PosicionCruda?> posicionActual({required Duration limite}) async {
@@ -31,7 +49,9 @@ class PlataformaGeolocator implements PlataformaUbicacion {
         ),
       );
       return _mapearPosicion(posicion);
-    } on Exception {
+    } on Object {
+      // Incluye `TimeoutException` y los `Error` de una plataforma sin
+      // geolocalización (web sin HTTPS): la lectura puntual no tiene resultado.
       return null;
     }
   }
@@ -44,7 +64,7 @@ class PlataformaGeolocator implements PlataformaUbicacion {
     } on UnsupportedError {
       // Web no expone la última posición conocida (docs de geolocator).
       return null;
-    } on Exception {
+    } on Object {
       return null;
     }
   }

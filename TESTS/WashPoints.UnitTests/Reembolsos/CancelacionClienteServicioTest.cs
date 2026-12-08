@@ -68,6 +68,26 @@ public sealed class CancelacionClienteServicioTest
     }
 
     [Fact]
+    public async Task UnTurnoConfirmadoSinPagoAprobadoSeCancelaSinReintegro()
+    {
+        // Una demanda espontánea cobrada en efectivo queda confirmada sin fila
+        // de pago: no hay nada que devolver por Mercado Pago.
+        var turno = ConTurno(EstadoTurno.Confirmado);
+        var escenario = new Escenario(turno);
+        escenario.Reembolsos.PagoAprobado = null;
+
+        var resultado = await escenario.Servicio.CancelarAsync(
+            turno.Id, IdentidadCliente(ClienteId), EnPlazo, CancellationToken.None);
+
+        Assert.NotNull(resultado);
+        Assert.Equal(EstadoTurno.Cancelado, resultado!.Turno.Estado);
+        Assert.Equal(EstadoReembolso.NoAplica, resultado.Reembolso.Estado);
+        Assert.Equal(MotivoReembolso.SinPago, resultado.Reembolso.Motivo);
+        Assert.Equal(0m, resultado.Reembolso.Monto);
+        Assert.Single(escenario.Reembolsos.Guardados);
+    }
+
+    [Fact]
     public async Task UnTurnoFueraDePlazoSeCancelaSinReintegro()
     {
         var turno = ConTurno(EstadoTurno.Confirmado);
@@ -271,6 +291,13 @@ public sealed class CancelacionClienteServicioTest
     {
         public List<Reembolso> Guardados { get; } = [];
 
+        /// <summary>
+        /// Id del pago aprobado del turno. Por defecto hay uno: un turno
+        /// confirmado llegó ahí porque la pasarela lo cobró. Se pone en
+        /// <c>null</c> para simular una espontánea cobrada en efectivo.
+        /// </summary>
+        public string? PagoAprobado { get; set; } = "70000000001";
+
         public Task AgregarAsync(Reembolso reembolso, CancellationToken ct)
         {
             Guardados.Add(reembolso);
@@ -285,7 +312,7 @@ public sealed class CancelacionClienteServicioTest
             Task.FromResult<IReadOnlyList<Reembolso>>([]);
 
         public Task<string?> ObtenerPagoAprobadoAsync(Guid turnoId, CancellationToken ct) =>
-            Task.FromResult<string?>(null);
+            Task.FromResult(PagoAprobado);
 
         public Task GuardarCambiosAsync(CancellationToken ct) => Task.CompletedTask;
     }

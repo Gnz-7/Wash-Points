@@ -169,10 +169,11 @@ Actualizar `DOCS/ARCHITECTURE.md` §4.1 (predicado, columna `idempotency_key`, t
 
 Reintento del cliente con la misma `idempotency_key`: captura **tanto la violación de exclusión (`23P01`) como la violación de unicidad de `idempotency_key` (`23505`)**, consulta por la clave y devuelve el turno original (con la misma preferencia).
 
-El `23505` es el camino esperado cuando la fila original **ya salió** del predicado parcial del `EXCLUDE` (p. ej. turno `cancelado`/`expirado`): al reinsertar, el `UNIQUE` de `idempotency_key` dispara antes que el `23P01` porque la columna conserva su valor. El `23P01` cubre el caso opuesto: la fila original sigue dentro del predicado (pendiente vigente) y el solapamiento en el `tsrange` viola el `EXCLUDE` antes que la unicidad. Ambos códigos deben converger en la misma reconsulta por clave.
+La clave sólo representa un intento **vivo**: `Turno.TransicionarA` la pone en `null` al entrar en un estado terminal (`cancelado`, `expirado`, `no_presentado`, `finalizado`). Con eso, el `23505` queda acotado al reintento de un turno todavía abierto y el `23P01` al solapamiento con un intento ajeno. Un turno cancelado o expirado ya no bloquea el mismo puesto y horario: reservar de nuevo crea un turno nuevo con su propia preferencia y su propio `initPoint`. La migración `20261208120000_LiberarIdempotenciaEstadosTerminales` aplica la misma regla a las filas que se cerraron antes del cambio de dominio.
 
-- **Verificación (CA-1.4)**: dos llamadas idénticas → un solo turno en base, la segunda devuelve el mismo Id, tanto con el turno aún `pendiente_pago` (`23P01`) como con el turno ya `cancelado`/`expirado` (`23505`).
+- **Verificación (CA-1.4)**: dos llamadas idénticas sobre un turno vivo → un solo turno en base y la segunda devuelve el mismo Id.
 - **Verificación**: la segunda llamada **no** crea una segunda preferencia (el fake lo cuenta).
+- **Verificación**: reservar → cancelar → reservar el mismo slot → id distinto, dos turnos y dos preferencias (`ReservaServicioTest`, `EndpointReservaTest`).
 
 ### T-15 · Endpoint `POST /api/lavaderos/{id}/turnos`
 

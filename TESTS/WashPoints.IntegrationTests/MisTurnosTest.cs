@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using WashPoints.Domain.Catalogo;
 using WashPoints.Domain.Turnos;
+using WashPoints.Infrastructure.Pagos;
 using WashPoints.Infrastructure.Persistencia;
 using WashPoints.IntegrationTests.Infra;
 using Xunit;
@@ -132,6 +133,20 @@ public sealed class MisTurnosTest : IClassFixture<ContenedorPostgres>, IDisposab
         await contexto.SaveChangesAsync();
 
         return turno;
+    }
+
+    /// <summary>
+    /// Registra el pago aprobado del turno: sin él la cancelación no genera
+    /// reintegro, porque el worker necesita un <c>mp_payment_id</c> que devolver.
+    /// </summary>
+    private async Task SembrarPagoAprobadoAsync(
+        Guid turnoId,
+        string mpPaymentId = "70000000001")
+    {
+        await using var contexto = CrearContexto();
+        contexto.Pagos.Add(
+            Pago.Registrar(turnoId, mpPaymentId, TipoEventoPago.Payment, ResultadoPago.Approved));
+        await contexto.SaveChangesAsync();
     }
 
     private sealed record ReembolsoDto(string Estado, decimal Monto, string Motivo);
@@ -270,6 +285,7 @@ public sealed class MisTurnosTest : IClassFixture<ContenedorPostgres>, IDisposab
         var catalogo = await SembrarCatalogoAsync();
         var clienteId = Guid.NewGuid();
         var turno = await SembrarTurnoAsync(catalogo, clienteId, Futuro);
+        await SembrarPagoAprobadoAsync(turno.Id);
 
         using var api = CrearApi();
         using var cliente = api.CrearClienteDeCliente(clienteId);

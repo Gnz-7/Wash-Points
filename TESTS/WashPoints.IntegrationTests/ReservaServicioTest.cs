@@ -21,9 +21,10 @@ namespace WashPoints.IntegrationTests;
 /// T-13 — <c>ReservaServicio</c> crea el turno <c>pendiente_pago</c> que
 /// bloquea el intervalo, pide la preferencia a la pasarela y persiste; si la
 /// pasarela falla, no queda turno huérfano.
-/// T-14 — un reintento idéntico devuelve el turno original, tanto si la fila
-/// sigue pendiente (23P01) como si ya salió del predicado (23505), y nunca crea
-/// una segunda preferencia.
+/// T-14 — un reintento idéntico de un intento **vivo** devuelve el turno
+/// original (23P01) y nunca crea una segunda preferencia. Un turno que llegó a
+/// un estado terminal libera su clave: reservar el mismo slot vuelve a crear un
+/// turno nuevo, con su propia preferencia.
 ///
 /// Ver SPECS/slice-01-reserva-sena-mp.md §5 (T-13, T-14) y §6 (CA-S1.1, CA-S1.2,
 /// CA-S1.3).
@@ -172,7 +173,7 @@ public sealed class ReservaServicioTest : IClassFixture<ContenedorPostgres>, IDi
     }
 
     [Fact]
-    public async Task ReintentoIdenticoConElOriginalYaCanceladoDevuelveElMismoTurno()
+    public async Task TrasCancelarSePuedeVolverAReservarElMismoSlot()
     {
         var (lavaderoId, puestoId, tipoId, clienteId) = await SembrarAsync();
         var pasarela = new PasarelaPagosFakeSimulada();
@@ -185,21 +186,27 @@ public sealed class ReservaServicioTest : IClassFixture<ContenedorPostgres>, IDi
                 .ReservarTurnoAsync(solicitud, CancellationToken.None)).Id;
         }
 
-        // La fila original sale del predicado parcial del EXCLUDE: al reinsertar,
-        // el UNIQUE de idempotency_key (23505) dispara antes que la exclusión.
-        await _baseDeDatos.EjecutarSqlAsync(
-            $"UPDATE turnos SET estado = 'cancelado' WHERE id = '{primerId}'");
-
+        // Se cancela por la máquina de estados, no por SQL crudo: es la vía que
+        // libera la clave de idempotencia (Turno.TransicionarA).
         await using (var contexto = CrearContexto())
         {
-            var segundo = await CrearServicio(contexto, pasarela)
-                .ReservarTurnoAsync(solicitud, CancellationToken.None);
-            Assert.Equal(primerId, segundo.Id);
+            var turno = await contexto.Turnos.SingleAsync(t => t.Id == primerId);
+            turno.CancelarPorCliente();
+            await contexto.SaveChangesAsync();
         }
 
+        Guid segundoId;
+        await using (var contexto = CrearContexto())
+        {
+            segundoId = (await CrearServicio(contexto, pasarela)
+                .ReservarTurnoAsync(solicitud, CancellationToken.None)).Id;
+        }
+
+        Assert.NotEqual(primerId, segundoId);
+
         await using var verificacion = CrearContexto();
-        Assert.Equal(1, await verificacion.Turnos.CountAsync());
-        Assert.Single(pasarela.PreferenciasCreadas);
+        Assert.Equal(2, await verificacion.Turnos.CountAsync());
+        Assert.Equal(2, pasarela.PreferenciasCreadas.Count);
     }
 
     /// <summary>Reloj controlado: fija <c>UtcNow</c> para que el TTL sea determinista.</summary>

@@ -37,16 +37,48 @@ TurnoCliente turno({
       reembolsoMotivo: reembolsoMotivo,
     );
 
-ProviderContainer _contenedor(RepositorioMisTurnosFalso repositorio) {
+ProviderContainer _contenedor(
+  RepositorioMisTurnosFalso repositorio, {
+  Duration intervalo = Duration.zero,
+}) {
   final contenedor = ProviderContainer(
     overrides: <Override>[
       repositorioMisTurnosProvider.overrideWithValue(repositorio),
+      intervaloPollingReembolsoProvider.overrideWithValue(intervalo),
     ],
   );
   addTearDown(contenedor.dispose);
 
   return contenedor;
 }
+
+/// Espera a que se cumpla [condicion] cediendo el turno al event loop. Los
+/// timers del sondeo son reales (no hay reloj falso en este proyecto).
+Future<void> _hastaQue(bool Function() condicion) async {
+  for (var intento = 0; intento < 200; intento++) {
+    if (condicion()) {
+      return;
+    }
+
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+  }
+
+  fail('La condición no se cumplió en el tiempo esperado.');
+}
+
+/// Turno ya cancelado con el reembolso en [estado], como lo devolvería el
+/// servidor después de que el worker lo procesara.
+TurnoCliente _canceladoCon(EstadoReembolso estado) => turno().conCancelacion(
+      ResultadoCancelacion(
+        turnoId: 'turno-1',
+        estado: EstadoTurnoCliente.cancelado,
+        reembolso: Reembolso(
+          estado: estado,
+          monto: 1500,
+          motivo: MotivoReembolso.clienteEnPlazo,
+        ),
+      ),
+    );
 
 void main() {
   test('carga el listado al construir', () async {
@@ -222,6 +254,52 @@ void main() {
     expect(estado.turnos, hasLength(1));
     expect(estado.datosDesactualizados, isTrue);
     expect(estado.errorAccion, isNotNull);
+  });
+
+  test('sondea mientras hay un reintegro pendiente y corta al procesarse',
+      () async {
+    final repositorio = RepositorioMisTurnosFalso(
+      turnos: <TurnoCliente>[turno()],
+    );
+    final contenedor = _contenedor(
+      repositorio,
+      intervalo: const Duration(milliseconds: 5),
+    );
+
+    await contenedor.read(misTurnosProvider.future);
+    expect(repositorio.listados, 1);
+
+    await contenedor.read(misTurnosProvider.notifier).cancelar('turno-1');
+    await _hastaQue(() => repositorio.listados >= 2);
+
+    // El worker cierra el reintegro: la próxima pasada lo ve y apaga el sondeo.
+    repositorio.turnos[0] = _canceladoCon(EstadoReembolso.procesado);
+    await _hastaQue(
+      () =>
+          contenedor.read(misTurnosProvider).requireValue.turnos.single
+              .reembolso?.estado ==
+          EstadoReembolso.procesado,
+    );
+
+    final listados = repositorio.listados;
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(repositorio.listados, listados);
+  });
+
+  test('sin reintegro pendiente no sondea', () async {
+    final repositorio = RepositorioMisTurnosFalso(
+      turnos: <TurnoCliente>[turno()],
+    );
+    final contenedor = _contenedor(
+      repositorio,
+      intervalo: const Duration(milliseconds: 5),
+    );
+
+    await contenedor.read(misTurnosProvider.future);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    expect(repositorio.listados, 1);
   });
 
   test('recargar sin datos previos vuelve a intentar y publica el error',

@@ -15,8 +15,9 @@ namespace WashPoints.Application.Cancelacion;
 /// </para>
 /// <para>
 /// <b>Política.</b> El monto del reintegro lo decide <see cref="PoliticaReembolso"/>
-/// con el inicio del turno como referencia (D-14.6). Un turno que todavía no
-/// pagó la seña no genera reintegro: se registra <c>no_aplica / sin_pago</c>.
+/// con el inicio del turno como referencia (D-14.6). Un turno sin pago aprobado
+/// en la pasarela —un <c>pendiente_pago</c> o una demanda espontánea cobrada en
+/// efectivo— no genera reintegro: se registra <c>no_aplica / sin_pago</c>.
 /// </para>
 /// <para>
 /// <b>Atomicidad.</b> El turno, el reembolso y los dos eventos de la outbox se
@@ -73,10 +74,16 @@ public sealed class CancelacionClienteServicio
         }
 
         // Un pendiente_pago no pagó la seña: no hay nada que reintegrar aunque
-        // esté dentro del plazo (D-14.6, motivo sin_pago).
-        var evaluacion = turno.Estado == EstadoTurno.PendientePago
-            ? new EvaluacionReembolso(EstadoReembolso.NoAplica, MotivoReembolso.SinPago, 0m)
-            : _politica.Evaluar(turno.PrecioSena, turno.InicioUtc, ahoraUtc);
+        // esté dentro del plazo (D-14.6, motivo sin_pago). Un turno confirmado
+        // sólo genera reintegro si la pasarela registró el pago: una demanda
+        // espontánea cobrada en efectivo tampoco tiene uno, y registrarla como
+        // pendiente terminaría en un «reintegro fallido» que nunca correspondió.
+        var tienePagoAprobado = turno.Estado == EstadoTurno.Confirmado
+            && await _reembolsos.ObtenerPagoAprobadoAsync(turno.Id, ct) is not null;
+
+        var evaluacion = tienePagoAprobado
+            ? _politica.Evaluar(turno.PrecioSena, turno.InicioUtc, ahoraUtc)
+            : new EvaluacionReembolso(EstadoReembolso.NoAplica, MotivoReembolso.SinPago, 0m);
 
         turno.CancelarPorCliente();
 

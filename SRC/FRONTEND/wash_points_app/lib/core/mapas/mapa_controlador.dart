@@ -1,4 +1,5 @@
 import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 /// Control de cámara que la pantalla usa para centrar el mapa (slice-21,
@@ -8,7 +9,7 @@ abstract interface class MapaControlador {
   /// Centra la cámara en la coordenada; conserva el zoom actual si no se indica.
   void centrar(double latitud, double longitud, {double? zoom});
 
-  /// Libera el controlador. Lo llama quien lo creó (la pantalla).
+  /// Libera el controlador. Lo llama quien lo creó: [mapaControladorProvider].
   void dispose();
 }
 
@@ -36,3 +37,19 @@ class MapaControladorFlutter implements MapaControlador {
   @override
   void dispose() => controlador.dispose();
 }
+
+/// Zoom con el que se acerca la cámara al centrar en la ubicación del usuario
+/// (D-21.7). Es el mismo valor que usa el selector de ubicación del alta.
+const double zoomUbicacionUsuario = 16;
+
+/// Controlador de cámara de la pantalla de búsqueda (slice-21, D-21.5).
+///
+/// Es `autoDispose` a propósito: el `MapController` de `flutter_map` no se
+/// puede reutilizar después de `dispose()`, así que cada montaje de la pantalla
+/// estrena uno y lo libera al salir. Los tests lo overridean con un doble que
+/// registra los centrados pedidos (zoom incluido).
+final mapaControladorProvider = Provider.autoDispose<MapaControlador>((ref) {
+  final controlador = MapaControladorFlutter();
+  ref.onDispose(controlador.dispose);
+  return controlador;
+});

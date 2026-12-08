@@ -52,4 +52,32 @@ public sealed class OpcionesVinculacionMp
 
         return faltantes;
     }
+
+    /// <summary>
+    /// Credenciales que el cobro de la seña y el reintegro necesitan de verdad
+    /// (slice-15/slice-20): la app OAuth —para refrescar el token del lavadero
+    /// cuando Mercado Pago responde 401— y la clave que descifra ese token.
+    /// <see cref="RedirectUri"/> queda afuera a propósito: sólo interviene en
+    /// el alta de la vinculación, no en un reintegro.
+    /// </summary>
+    public IReadOnlyList<string> CredencialesDeCobroFaltantes()
+    {
+        var faltantes = new List<string>();
+        if (string.IsNullOrWhiteSpace(ClientId))
+        {
+            faltantes.Add($"{Seccion}:ClientId");
+        }
+
+        if (string.IsNullOrWhiteSpace(ClientSecret))
+        {
+            faltantes.Add($"{Seccion}:ClientSecret");
+        }
+
+        if (string.IsNullOrWhiteSpace(ClaveTokens))
+        {
+            faltantes.Add($"{Seccion}:ClaveTokens");
+        }
+
+        return faltantes;
+    }
 }

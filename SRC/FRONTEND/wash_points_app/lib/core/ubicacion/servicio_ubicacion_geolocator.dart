@@ -29,6 +29,16 @@ class ServicioUbicacionGeolocator implements ServicioUbicacion {
 
   @override
   Future<ResultadoUbicacion> obtenerUbicacion() async {
+    // En web la geolocalización exige contexto seguro. Sin él el navegador no
+    // la expone y el paquete puede lanzar un `Error`: se informa el motivo real
+    // (D-21.14) sin tocar la plataforma, igual que [seguirUbicacion].
+    if (esWeb && !origenSeguro) {
+      return const ResultadoUbicacion(
+        estado: EstadoUbicacion.noDisponible,
+        motivo: mensajeSinHttps,
+      );
+    }
+
     try {
       final permiso = await _resolverPermiso();
       if (permiso != EstadoPermisoUbicacion.concedido) {
@@ -41,9 +51,9 @@ class ServicioUbicacionGeolocator implements ServicioUbicacion {
       return posicion == null
           ? const ResultadoUbicacion(estado: EstadoUbicacion.noDisponible)
           : _resultadoDe(posicion);
-    } on TimeoutException {
-      return const ResultadoUbicacion(estado: EstadoUbicacion.noDisponible);
-    } on Exception {
+    } on Object {
+      // Cualquier fallo de la plataforma —incluidos los `Error`, que no son
+      // `Exception`— degrada a noDisponible: el gesto nunca queda sin respuesta.
       return const ResultadoUbicacion(estado: EstadoUbicacion.noDisponible);
     }
   }
@@ -136,8 +146,16 @@ class ServicioUbicacionGeolocator implements ServicioUbicacion {
   }
 
   @override
-  Future<bool> permisoConcedido() async =>
-      await plataforma.verificarPermiso() == EstadoPermisoUbicacion.concedido;
+  Future<bool> permisoConcedido() async {
+    try {
+      return await plataforma.verificarPermiso() ==
+          EstadoPermisoUbicacion.concedido;
+    } on Object {
+      // Consulta silenciosa: si la plataforma falla se asume que no hay
+      // permiso y la pantalla no abre el seguimiento.
+      return false;
+    }
+  }
 
   @override
   bool get puedeAbrirAjustes => !esWeb;

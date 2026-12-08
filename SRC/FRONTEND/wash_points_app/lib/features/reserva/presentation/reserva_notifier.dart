@@ -215,8 +215,11 @@ class ReservaNotifier extends FamilyNotifier<EstadoReservaFlujo, String> {
             inicio: inicio,
           );
 
+      // La fase se deriva del estado que devolvió el servidor: si el turno
+      // llega terminal (por ejemplo, una reserva que el backend reutilizó), no
+      // se muestra «falta pagar» con un botón que no puede abrir el checkout.
       state = EstadoReservaFlujo(
-        fase: FaseReserva.esperandoPago,
+        fase: _faseDe(reserva.estado),
         reserva: reserva,
       );
       _sincronizarPolling();

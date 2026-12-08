@@ -43,11 +43,12 @@ class RepositorioMisTurnosFalso implements RepositorioMisTurnos {
       throw errorAlCancelar!;
     }
 
-    final turno = turnos.firstWhere((cada) => cada.turnoId == turnoId);
+    final indice = turnos.indexWhere((cada) => cada.turnoId == turnoId);
+    final turno = turnos[indice];
     final motivo = turno.reembolsoMotivo;
     final sinPago = motivo == null || motivo == MotivoReembolso.sinPago;
 
-    return ResultadoCancelacion(
+    final resultado = ResultadoCancelacion(
       turnoId: turnoId,
       estado: EstadoTurnoCliente.cancelado,
       reembolso: Reembolso(
@@ -57,5 +58,11 @@ class RepositorioMisTurnosFalso implements RepositorioMisTurnos {
         motivo: motivo ?? MotivoReembolso.sinPago,
       ),
     );
+
+    // El listado posterior refleja la cancelación, como el servidor: el
+    // sondeo del reintegro no puede resucitar el turno.
+    turnos[indice] = turno.conCancelacion(resultado);
+
+    return resultado;
   }
 }

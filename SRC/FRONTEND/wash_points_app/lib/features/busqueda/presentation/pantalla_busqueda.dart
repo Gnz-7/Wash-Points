@@ -34,13 +34,17 @@ class PantallaBusqueda extends ConsumerStatefulWidget {
 class _PantallaBusquedaState extends ConsumerState<PantallaBusqueda>
     with WidgetsBindingObserver {
   final TextEditingController _direccion = TextEditingController();
-  final MapaControladorFlutter _mapa = MapaControladorFlutter();
   final DraggableScrollableController _hoja = DraggableScrollableController();
   final Map<String, GlobalKey> _claves = <String, GlobalKey>{};
 
   StreamSubscription<ResultadoUbicacion>? _suscripcion;
   PosicionUsuario? _posicion;
   bool _siguiendo = false;
+  bool _pidiendoUbicacion = false;
+
+  /// Controlador de cámara (D-21.5). Vive en [mapaControladorProvider] para
+  /// poder inyectar un doble en tests y liberarlo al desmontar la pantalla.
+  MapaControlador get _mapa => ref.read(mapaControladorProvider);
 
   @override
   void initState() {
@@ -53,7 +57,7 @@ class _PantallaBusquedaState extends ConsumerState<PantallaBusqueda>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _suscripcion?.cancel();
-    _mapa.dispose();
+    // El controlador de cámara lo libera [mapaControladorProvider] al desmontar.
     _hoja.dispose();
     _direccion.dispose();
     super.dispose();
@@ -101,27 +105,41 @@ class _PantallaBusquedaState extends ConsumerState<PantallaBusqueda>
     // Fuerza el recálculo de la ruta si el usuario se movió (D-21.9).
     ref.read(rutaProvider.notifier).actualizarOrigen(posicion);
     if (_siguiendo) {
-      _mapa.centrar(posicion.latitud, posicion.longitud);
+      _mapa.centrar(
+        posicion.latitud,
+        posicion.longitud,
+        zoom: zoomUbicacionUsuario,
+      );
     }
   }
 
   void _mostrarAvisoUbicacion(ResultadoUbicacion resultado) {
     final servicio = ref.read(servicioUbicacionProvider);
-    final puedeAjustar =
-        resultado.estado == EstadoUbicacion.denegadaPermanentemente &&
-        servicio.puedeAbrirAjustes;
+    final bloqueado =
+        resultado.estado == EstadoUbicacion.denegadaPermanentemente;
+    final puedeAjustar = bloqueado && servicio.puedeAbrirAjustes;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(resultado.mensaje),
-        action: puedeAjustar
-            ? SnackBarAction(
-                label: 'Abrir ajustes',
-                onPressed: servicio.abrirAjustes,
-              )
-            : null,
-      ),
-    );
+    final SnackBarAction? accion;
+    if (puedeAjustar) {
+      accion = SnackBarAction(
+        label: 'Abrir ajustes',
+        onPressed: servicio.abrirAjustes,
+      );
+    } else if (bloqueado) {
+      // Permiso bloqueado sin ajustes disponibles (web): no se insiste.
+      accion = null;
+    } else {
+      accion = SnackBarAction(
+        label: 'Reintentar',
+        onPressed: _usarMiUbicacion,
+      );
+    }
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(resultado.mensaje), action: accion),
+      );
   }
 
   Future<void> _buscarPorTexto() async {
@@ -150,27 +168,49 @@ class _PantallaBusquedaState extends ConsumerState<PantallaBusqueda>
 
   /// Gesto explícito: sí puede pedir permiso y sí informa el motivo.
   Future<void> _usarMiUbicacion() async {
-    final resultado = await ref
-        .read(busquedaProvider.notifier)
-        .usarMiUbicacion();
-    if (!mounted) return;
+    if (_pidiendoUbicacion) return;
+    setState(() => _pidiendoUbicacion = true);
+    try {
+      final resultado = await ref
+          .read(busquedaProvider.notifier)
+          .usarMiUbicacion();
+      if (!mounted) return;
 
-    if (!resultado.disponible) {
-      _mostrarAvisoUbicacion(resultado);
-      return;
+      if (!resultado.disponible) {
+        _mostrarAvisoUbicacion(resultado);
+        return;
+      }
+
+      final posicion = PosicionUsuario(
+        latitud: resultado.latitud!,
+        longitud: resultado.longitud!,
+      );
+      setState(() {
+        _posicion = posicion;
+        _siguiendo = true;
+      });
+      ref.read(rutaProvider.notifier).actualizarOrigen(posicion);
+      _mapa.centrar(
+        posicion.latitud,
+        posicion.longitud,
+        zoom: zoomUbicacionUsuario,
+      );
+      _suscribir();
+    } on Object {
+      // Ningún fallo de la plataforma deja el gesto sin respuesta: se informa
+      // la causa y se ofrece reintentar (D-21.14).
+      if (mounted) {
+        _mostrarAvisoUbicacion(
+          const ResultadoUbicacion(
+            estado: EstadoUbicacion.noDisponible,
+            motivo: 'No pudimos obtener tu ubicación. Revisá los permisos del '
+                'navegador o que la página use HTTPS.',
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _pidiendoUbicacion = false);
     }
-
-    final posicion = PosicionUsuario(
-      latitud: resultado.latitud!,
-      longitud: resultado.longitud!,
-    );
-    setState(() {
-      _posicion = posicion;
-      _siguiendo = true;
-    });
-    ref.read(rutaProvider.notifier).actualizarOrigen(posicion);
-    _mapa.centrar(posicion.latitud, posicion.longitud);
-    _suscribir();
   }
 
   void _centrarEnMiUbicacion() {
@@ -181,7 +221,11 @@ class _PantallaBusquedaState extends ConsumerState<PantallaBusqueda>
       return;
     }
     setState(() => _siguiendo = true);
-    _mapa.centrar(posicion.latitud, posicion.longitud);
+    _mapa.centrar(
+      posicion.latitud,
+      posicion.longitud,
+      zoom: zoomUbicacionUsuario,
+    );
   }
 
   void _alMoverMapa(EventoMapa evento) {
@@ -248,6 +292,9 @@ class _PantallaBusquedaState extends ConsumerState<PantallaBusqueda>
     final ruta = ref.watch(rutaProvider);
     final mapa = ref.watch(proveedorMapasProvider);
     final entorno = ref.watch(entornoProvider);
+    // El controlador vive en un provider `autoDispose`: observarlo lo mantiene
+    // vivo mientras la pantalla está montada y lo libera al salir (D-21.5).
+    final controladorCamara = ref.watch(mapaControladorProvider);
     final seleccionado = _buscarLavadero(resultado, seleccionadoId);
 
     ref.listen<String?>(seleccionLavaderoProvider, (_, siguiente) {
@@ -327,7 +374,7 @@ class _PantallaBusquedaState extends ConsumerState<PantallaBusqueda>
                     alSeleccionar: (id) =>
                         ref.read(seleccionLavaderoProvider.notifier).state =
                             id.isEmpty ? null : id,
-                    controlador: _mapa,
+                    controlador: controladorCamara,
                     posicionUsuario: _posicion,
                     ruta: _capaRuta(ruta, seleccionado),
                     siguiendo: _siguiendo,
@@ -391,6 +438,7 @@ class _PantallaBusquedaState extends ConsumerState<PantallaBusqueda>
                     child: _BotonCentrarMapa(
                       key: const ValueKey('boton_centrar_mapa'),
                       siguiendo: _siguiendo,
+                      cargando: _pidiendoUbicacion,
                       onPressed: _centrarEnMiUbicacion,
                     ),
                   ),
@@ -984,10 +1032,15 @@ class _BotonCentrarMapa extends StatelessWidget {
   const _BotonCentrarMapa({
     super.key,
     required this.siguiendo,
+    required this.cargando,
     required this.onPressed,
   });
 
   final bool siguiendo;
+
+  /// Mientras se pide la ubicación muestra un spinner y no admite otro toque.
+  final bool cargando;
+
   final VoidCallback onPressed;
 
   @override
@@ -1010,8 +1063,17 @@ class _BotonCentrarMapa extends StatelessWidget {
       backgroundColor: EstiloCliente.celeste,
       foregroundColor: EstiloCliente.fondo,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      onPressed: onPressed,
-      child: Icon(siguiendo ? Icons.gps_fixed : Icons.my_location),
+      onPressed: cargando ? null : onPressed,
+      child: cargando
+          ? const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                color: EstiloCliente.fondo,
+              ),
+            )
+          : Icon(siguiendo ? Icons.gps_fixed : Icons.my_location),
     ),
   );
 }

@@ -37,6 +37,8 @@ public sealed class ProcesarReembolsosServicio
 {
     private const string SinPagoAprobado = "El turno no tiene un pago aprobado que reembolsar.";
     private const string SinVinculoMercadoPago = "El lavadero desvinculó su cuenta de Mercado Pago.";
+    private const string TokenIlegible =
+        "El token de Mercado Pago del lavadero no se puede descifrar: hay que re-vincular la cuenta.";
 
     private readonly IReembolsoRepositorio _reembolsos;
     private readonly IPasarelaPagos _pasarela;
@@ -149,6 +151,28 @@ public sealed class ProcesarReembolsosServicio
         catch (MercadoPagoNoVinculadoException)
         {
             reembolso.MarcarFallido(SinVinculoMercadoPago);
+            return ResultadoItem.Fallido;
+        }
+        catch (TokenMpInvalidoException)
+        {
+            // El token guardado no se puede descifrar con la clave vigente: no
+            // hay forma de operar por esta fila hasta re-vincular (D-20.8).
+            reembolso.MarcarFallido(TokenIlegible);
+            return ResultadoItem.Fallido;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Falta MercadoPago:ClaveTokens (InvalidOperationException), la app
+            // sin configurar (MercadoPagoNoConfiguradoException, que vive en
+            // Infrastructure y esta capa no referencia) o cualquier otro fallo
+            // del puerto. Es un problema de esta fila, no del lote: se marca
+            // fallida y el tick sigue con las demás (D-15.4).
+            reembolso.MarcarFallido(
+                $"No se pudo obtener el token de cobro del lavadero: {ex.Message}");
             return ResultadoItem.Fallido;
         }
 

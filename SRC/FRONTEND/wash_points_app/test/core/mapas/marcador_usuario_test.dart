@@ -17,12 +17,7 @@ void main() {
     await montar(tester);
 
     final halo = tester.widget<Container>(
-      find
-          .descendant(
-            of: find.byKey(const ValueKey('marcador_usuario')),
-            matching: find.byType(Container),
-          )
-          .first,
+      find.byKey(const ValueKey('marcador_usuario_halo')),
     );
     final decoracion = halo.decoration! as BoxDecoration;
 
@@ -39,12 +34,7 @@ void main() {
     await montar(tester);
 
     final punto = tester.widget<Container>(
-      find
-          .descendant(
-            of: find.byKey(const ValueKey('marcador_usuario')),
-            matching: find.byType(Container),
-          )
-          .last,
+      find.byKey(const ValueKey('marcador_usuario_punto')),
     );
     final decoracion = punto.decoration! as BoxDecoration;
 
@@ -56,6 +46,16 @@ void main() {
       MarcadorUsuario.grosorBorde,
     );
     expect((decoracion.border! as Border).top.color, Colors.white);
+  });
+
+  testWidgets('muestra la etiqueta visible «Tu ubicación»', (tester) async {
+    await montar(tester);
+
+    expect(
+      find.byKey(const ValueKey('marcador_usuario_etiqueta')),
+      findsOneWidget,
+    );
+    expect(find.text('Tu ubicación'), findsOneWidget);
   });
 
   testWidgets('expone la etiqueta accesible «Tu ubicación»', (tester) async {

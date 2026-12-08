@@ -22,6 +22,11 @@ namespace WashPoints.Application.ReservarTurno;
 /// devuelve el turno original (CA-S1.2); si la clave no existe, otro cliente
 /// ganó el slot y se propaga <see cref="TurnoConflictoException"/>.
 ///
+/// La recuperación sólo aplica a un intento <b>vivo</b>: <c>Turno.TransicionarA</c>
+/// libera la clave al cerrar el turno, así que un turno cancelado, expirado, no
+/// presentado o finalizado no intercepta la reserva nueva del mismo puesto y
+/// horario (SPECS/slice-01 §3).
+///
 /// Sobre el orden INSERT→preferencia: se persiste el turno primero porque la
 /// EXCLUDE debe arbitrar el slot antes de tocar la pasarela; así un reintento
 /// idéntico nunca crea una segunda preferencia.

@@ -48,6 +48,9 @@ Future<void> _montar(
     ProviderScope(
       overrides: <Override>[
         repositorioMisTurnosProvider.overrideWithValue(repositorio),
+        // El sondeo del reintegro se prueba en el notifier; acá se apaga para
+        // no dejar temporizadores pendientes.
+        intervaloPollingReembolsoProvider.overrideWithValue(Duration.zero),
       ],
       child: const MaterialApp(home: PantallaMisTurnos()),
     ),
@@ -190,6 +193,62 @@ void main() {
     );
     // Ya no es vigente: pasó al historial.
     expect(find.byKey(const ValueKey('seccion_historial')), findsOneWidget);
+  });
+
+  testWidgets('tras cancelar avisa que el reintegro se está procesando',
+      (tester) async {
+    final repositorio = RepositorioMisTurnosFalso(
+      turnos: <TurnoCliente>[turno()],
+    );
+    await _montar(tester, repositorio);
+
+    await tester.tap(find.byKey(const ValueKey('boton_cancelar_turno-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('boton_confirmar_cancelacion')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('aviso_cancelacion')), findsOneWidget);
+    expect(
+      find.textContaining('se está procesando en Mercado Pago'),
+      findsOneWidget,
+    );
+
+    // Deja vencer el SnackBar para no terminar el test con su temporizador vivo.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('cancelar un turno sin seña no promete reintegro',
+      (tester) async {
+    await _montar(
+      tester,
+      RepositorioMisTurnosFalso(
+        turnos: <TurnoCliente>[
+          turno(
+            estado: EstadoTurnoCliente.pendientePago,
+            reembolsoEstimado: 0,
+            reembolsoMotivo: MotivoReembolso.sinPago,
+          ),
+        ],
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('boton_cancelar_turno-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('boton_confirmar_cancelacion')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('no tiene reintegro de seña'),
+      findsOneWidget,
+    );
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('un rechazo conserva la lista y muestra el mensaje del servidor',
