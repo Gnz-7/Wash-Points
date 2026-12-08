@@ -1723,5 +1723,33 @@ Cubren el adaptador Nominatim del alta (D-21.16) con `HttpClientAdapter` falso, 
 - **Sin interacción** — El alta envía el centro mostrado inicialmente (D-21.15 corregida), nunca lo
   rechaza por falta de punto.
 
+---
+
+## 5. Pruebas nuevas de los slices 22 y 23 (rama `mejoras`)
+
+> **Estado:** los tests existen en el árbol, pero **no se registró la corrida** al redactar esta sección. Los conteos de esta sección se confirman cuando el responsable ejecute `dotnet test` y `flutter test` (ver `SPECS/slice-22-...` y `SPECS/slice-23-...` §10.1).
+
+### 5.1 Slice-22 — demanda espontánea con seña y verificación activa
+
+- **`TESTS/WashPoints.UnitTests/Espontanea/RegistrarDemandaEspontaneaServicioTest.cs`** — alta en efectivo (`confirmado` + comprobante en la misma transacción), alta por Mercado Pago (`pendiente_pago` + preferencia + `initPoint`), seña no configurada (`SenaNoConfiguradaException`), tipo de otro lavadero y `medioSena` por defecto.
+- **`TESTS/WashPoints.IntegrationTests/DemandaEspontaneaTest.cs`** — contrato HTTP del alta: `201` efectivo con `qr`/`codigo`, `201` MP con `initPoint` y sin comprobante, `422 sena_no_configurada`, `422 mercadopago_no_vinculado`, `400 medio_sena_invalido` y `409 slot_ya_ocupado`.
+- **Verificación activa** — `POST /api/turnos/{id}/verificar-pago`: concilia un pendiente aprobado, es idempotente (`YaRegistrado`), no toca la pasarela con el turno ya resuelto (`conciliacion: null`), `422` sin vínculo y `503` con la pasarela caída.
+- **`GeneradorComprobanteTest`** — el código `XXXX-XXXX` (40 bits) y el QR decodifican al mismo token canónico.
+- **Canje con detalle** — `DetalleTurnoValidado` expone cliente y `SenaValidada` (monto, medio y canal) al validar el comprobante.
+- **Frontend:** `dialogo_espontanea_test` y `espontanea_notifier_test` cubren `agenda_actualizada`, `debeSondear` (pendiente y confirmado sin QR), cancelación del pendiente y conservación del `initPoint`.
+- **`E2E/` (Playwright)** — proyectos `desktop-admin` (login + validación de comprobante) y `mobile-cliente` (flujo del cliente en viewport mobile); requiere compose arriba y `E2E/.env`.
+
+### 5.2 Slice-23 — puestos ocupados, reembolsos OAuth, idempotencia y mapa
+
+- **`SlotsTest`** (integración) — `/slots` publica `puestosOcupados` con los puestos tomados del slot y conserva `puestosLibres`/`motivo`.
+- **`PublicadorSignalRTest`** (integración) — el payload de ocupación incluye `puestoNombre`; el enriquecimiento no rompe la serialización `snake_case`.
+- **`pantalla_reserva_test`** (widget) — recarga con debounce ante eventos, limpieza de selección (slot completo o sólo el puesto tomado) y chip «· Ocupado» deshabilitado.
+- **`ProcesarReembolsosServicioTest`** — condición de registro del worker con `CredencialesDeCobroFaltantes()`, fila `fallido` por token inválido sin abortar el tick y pre-chequeo de pago aprobado.
+- **`CancelacionClienteServicioTest`** — cancelar sin pago aprobado devuelve `NoAplica`/`SinPago` y no crea reintegro.
+- **`mis_turnos_notifier_test`** — polling de 10 s sólo con reintegro `pendiente`, un refresco en vuelo y `Duration.zero` para desactivarlo.
+- **`MaquinaEstadosTurnoTest` / `ReservaServicioTest`** — `TransicionarA` libera `IdempotencyKey` en estados terminales y el reintento de reserva tras cancelar ya no choca con `23505`.
+- **`MigracionTest`** — la migración `20261208120000_LiberarIdempotenciaEstadosTerminales` backfillea las filas terminales y es idempotente.
+- **Mapa:** `pantalla_busqueda_test` (zoom 16, primer toque, spinner, aviso + reintento, bloqueado sin reintento, `Error` capturado), `servicio_ubicacion_geolocator_test` (guard HTTPS, `Error` en lectura, `permisoConcedido` falso) y ancla/etiqueta en `mapa_flutter_test` + `marcador_usuario_test`.
+
 
 

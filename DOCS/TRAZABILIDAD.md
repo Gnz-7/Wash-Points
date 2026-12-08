@@ -58,6 +58,15 @@ Cobertura por regla de negocio:
 Nota CA-1.3: `SiLaTransaccionFallaNoQuedaFilaOutbox` (mismo archivo) cubre la otra mitad del
 criterio: si la transacción falla, no queda evento huérfano.
 
+Nota slice-22 (**CA-1.5 superado**): desde la demanda espontánea con seña, el alta ya **no**
+es libre de seña. `POST /api/lavaderos/{id}/turnos-espontaneos` exige `medioSena`
+(`Efectivo` o `MercadoPago`): en efectivo el turno nace `confirmado` con comprobante y en
+Mercado Pago nace `pendiente_pago` con preferencia. La fila CA-1.5 de arriba describe el
+comportamiento anterior y queda pendiente de realineación en `REQUIREMENTS/` (rol `analyst`);
+la decisión vigente está en `SPECS/slice-22-demanda-espontanea-con-sena.md` §3 (D-22.1…D-22.4)
+y la seña en efectivo, como pregunta abierta. La cobertura nueva del alta está en
+`RegistrarDemandaEspontaneaServicioTest` y `DemandaEspontaneaTest` (ver `CATALOGO_TESTS.md` §5.1).
+
 ---
 
 ## 3. US-A02 — Validar arribo escaneando el QR
@@ -242,6 +251,13 @@ restricción nueva `SinVinculacionLaReservaResponde422MercadoPagoNoVinculado`
 en `VinculacionTokensTest` (4 casos: descifrado por lavadero, sin vínculo,
 refresh que persiste cifrado, refresh fallido que desvincula).
 
+Nota slice-23 (**reintento tras cancelar**): la liberación de `IdempotencyKey` al pasar a un
+estado terminal (D-23.10) y la migración de backfill
+`20261208120000_LiberarIdempotenciaEstadosTerminales` (D-23.11) permiten volver a reservar el
+mismo puesto y horario después de cancelar; el `23505` queda reservado al reintento de un
+intento vivo. Cobertura: `MaquinaEstadosTurnoTest`, `ReservaServicioTest` y `MigracionTest`
+(ver `SPECS/slice-23-...` §9).
+
 ---
 
 ## 12. US-C02 — Confirmar turno al aprobarse el pago
@@ -265,6 +281,12 @@ lavadero antes de verificar (fila `Pago` por `mp_payment_id`, o `user_id` del pa
 `mp_user_id`): `WebhookTokenLavaderoTest` (4 casos: token por user_id, retry tras 401 con
 refresh, refresh fallido desvincula y nada se confirma, sin lavadero resoluble ⇒
 `TurnoNoEncontrado`).
+
+Nota slice-22 (**verificación activa**): `POST /api/turnos/{id}/verificar-pago` permite
+conciliar en caliente contra Mercado Pago sin confiar en el retorno del navegador; es
+idempotente y aplica la misma regla que el webhook (`ConciliarTurnoAsync`). `Pagos:UrlWeb`
+devuelve al comprobante con `?origen=mp`. Cobertura en `VerificarPagoTest` (pendiente
+aprobado, `YaRegistrado`, turno resuelto, `422`/`503`) y en la pantalla del comprobante.
 
 ---
 
@@ -325,6 +347,13 @@ Nota CA-5.3: la petición del snapshot al reconectar está en `disponibilidad_no
 (`al reconectar vuelve a unirse y a pedir el snapshot`).
 Nota CA-5.4: los intervalos por estado (`confirmado`, `en_curso`, snapshot) se verifican en
 `intervalo_ocupado_test.dart` (widget, 4 casos).
+
+Nota slice-23 (**ocupación en vivo y puesto puntual**): `GET /slots` publica `puestosOcupados`
+(D-23.1) y el hub publica `puestoNombre` (D-23.2). `PantallaReserva` recarga la grilla ante
+`disponibilidad_actualizada`/`agenda_actualizada` con debounce de 500 ms y suelta la selección
+inválida (D-23.4); el chip «· Ocupado» deshabilita el puesto tomado (D-23.5). El cliente sólo
+invalida y vuelve a pedir: el servidor sigue siendo la única fuente (RB-2). Cobertura:
+`SlotsTest`, `PublicadorSignalRTest`, `pantalla_reserva_test` y `repositorio_reservas_test`.
 
 ---
 
@@ -393,6 +422,12 @@ Nota CA-8.5: sin clave de cifrado la emisión falla y el turno **no** se confirm
 (`EmisionComprobanteTest.SinClaveDeCifradoLaEmisionFallaSinConfirmarElTurno`), lo que impide emitir
 desde otro lugar que no sea el servidor.
 
+Nota slice-22 (**código dictable**): el código de respaldo pasó a 8 caracteres `XXXX-XXXX`
+(Base32 Crockford) con token de 40 bits (D-22.8); sigue decodificando al **mismo** token que el
+QR (CA-8.3). El trade-off de entropía y sus mitigaciones (canje autenticado, un solo uso,
+expiración) están en `SPECS/slice-22-demanda-espontanea-con-sena.md` §3 y §7. Cobertura:
+`GeneradorComprobanteTest`, `codificador_comprobante_test` y `lector_comprobante_test`.
+
 ---
 
 ## 19. Cierre
@@ -417,6 +452,15 @@ desde otro lugar que no sea el servidor.
 | Integración | 51 |
 | Widget | 20 |
 | Regresión | 0 |
+
+### Slices 22 y 23 (rama `mejoras`)
+
+Los slices 22 y 23 **no agregan criterios de aceptación a `REQUIREMENTS/`**: implementan y refuerzan CAs existentes (US-A01, US-C01, US-C02, US-C05, US-C08). Por eso la matriz sigue en 80 CAs y la cobertura nueva se registra como **notas por US** en las secciones de arriba, no como filas nuevas.
+
+- **Slice-22** refuerza RB-1/RB-3 en la demanda espontánea (seña en efectivo o Mercado Pago), agrega la verificación activa de pago y baja el token del comprobante a 40 bits con código dictable. **Cambio de comportamiento a realinear:** la fila CA-1.5 de US-A01 («el ingreso espontáneo no exige seña») quedó superada; el alta ahora exige `medioSena`. La realineación de `REQUIREMENTS/` es del rol `analyst`.
+- **Slice-23** refuerza RB-2 (puestos ocupados en `/slots` y `puestoNombre` en el hub, recarga de grilla) y RB-1 (pre-chequeo de pago al cancelar, idempotencia de la reserva con migración de backfill).
+
+**Estado de verificación:** no se registró la corrida de `dotnet test` ni `flutter test` al redactar esta matriz; los conteos de `CATALOGO_TESTS.md` §5 y de las specs §10.1 se completan con las salidas reales. No se cambia ninguna fila de `Cubierto` a `HUECO` por este motivo: la cobertura previa sigue siendo la vigente hasta que se ejecute la suite.
 
 ### Cómo mantener esta matriz
 
