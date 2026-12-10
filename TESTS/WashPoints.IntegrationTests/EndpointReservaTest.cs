@@ -98,11 +98,29 @@ public sealed class EndpointReservaTest : IClassFixture<ContenedorPostgres>, IDi
     /// </summary>
     private CustomWebApplicationFactory CrearApi(
         PasarelaPagosFakeSimulada pasarela,
-        IObtenedorTokensMp? tokens)
+        IObtenedorTokensMp? tokens,
+        string? puente = null,
+        string? app = null,
+        string? web = null)
     {
         return new(_baseDeDatos.CadenaConexion, builder =>
         {
             builder.UseSetting("ConnectionStrings:Postgres", _baseDeDatos.CadenaConexion);
+            if (puente is not null)
+            {
+                builder.UseSetting("Pagos:UrlRetornoPuente", puente);
+            }
+
+            if (app is not null)
+            {
+                builder.UseSetting("Pagos:UrlRetornoApp", app);
+            }
+
+            if (web is not null)
+            {
+                builder.UseSetting("Pagos:UrlWeb", web);
+            }
+
             builder.ConfigureServices(servicios =>
             {
                 servicios.RemoveAll<IPasarelaPagos>();
@@ -225,6 +243,59 @@ public sealed class EndpointReservaTest : IClassFixture<ContenedorPostgres>, IDi
         Assert.NotEqual(primero.id, segundo!.id);
         Assert.Equal("pendiente_pago", segundo.estado);
         Assert.False(string.IsNullOrWhiteSpace(segundo.initPoint));
+    }
+
+    [Fact]
+    public async Task ConRetornoMovilLaPreferenciaVuelveAlPuenteConElTurno()
+    {
+        var (lavaderoId, puestoId, tipoId, clienteId) = await SembrarAsync();
+        var pasarela = new PasarelaPagosFakeSimulada();
+        using var api = CrearApi(
+            pasarela,
+            tokens: null,
+            puente: "https://api.test/api/pagos/retorno",
+            app: "washpoints://pagos/retorno");
+        using var cliente = api.CreateClient();
+
+        var respuesta = await cliente.PostAsJsonAsync(
+            $"/api/lavaderos/{lavaderoId}/turnos",
+            Cuerpo(puestoId, tipoId, clienteId, Inicio(10)));
+
+        Assert.Equal(HttpStatusCode.Created, respuesta.StatusCode);
+        var creado = await respuesta.Content.ReadFromJsonAsync<RespuestaTurno>();
+        var preferencia = Assert.Single(pasarela.PreferenciasCreadas);
+        // El puente es la única URL que ve Mercado Pago: washpoints:// nunca
+        // viaja en back_urls (slice-24, D-24.10).
+        Assert.Equal(
+            $"https://api.test/api/pagos/retorno?turnoId={creado!.id}",
+            preferencia.UrlRetorno);
+    }
+
+    [Fact]
+    public async Task ConPuenteNoHttpsLaPreferenciaConservaElRetornoWeb()
+    {
+        var (lavaderoId, puestoId, tipoId, clienteId) = await SembrarAsync();
+        var pasarela = new PasarelaPagosFakeSimulada();
+        using var api = CrearApi(
+            pasarela,
+            tokens: null,
+            puente: "http://api.test/api/pagos/retorno",
+            app: "washpoints://pagos/retorno",
+            web: "https://web.test");
+        using var cliente = api.CreateClient();
+
+        var respuesta = await cliente.PostAsJsonAsync(
+            $"/api/lavaderos/{lavaderoId}/turnos",
+            Cuerpo(puestoId, tipoId, clienteId, Inicio(10)));
+
+        Assert.Equal(HttpStatusCode.Created, respuesta.StatusCode);
+        var creado = await respuesta.Content.ReadFromJsonAsync<RespuestaTurno>();
+        var preferencia = Assert.Single(pasarela.PreferenciasCreadas);
+        // Un puente inválido (no HTTPS) no rompe la reserva: se cae al retorno
+        // web de slice-22.
+        Assert.Equal(
+            $"https://web.test/turnos/{creado!.id}/comprobante?origen=mp",
+            preferencia.UrlRetorno);
     }
 
     [Fact]

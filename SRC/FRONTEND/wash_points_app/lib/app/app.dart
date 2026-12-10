@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../core/deep_link/retorno_mp_controller.dart';
+import '../core/deep_link/retorno_app_controller.dart';
 import 'pantalla_inicio.dart';
 import 'router.dart';
 import 'tema.dart';
@@ -15,8 +15,9 @@ class WashPointsApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(routerProvider);
     // El listener de deep links vive con la app (slice-24): su mensajero
-    // global permite avisar el resultado del OAuth desde cualquier pestaña.
-    final mensajero = ref.watch(retornoMpControllerProvider).mensajero;
+    // global permite avisar el resultado del OAuth o del checkout desde
+    // cualquier pantalla.
+    final mensajero = ref.watch(retornoAppControllerProvider).mensajero;
 
     return MaterialApp.router(
       title: 'Wash Points',

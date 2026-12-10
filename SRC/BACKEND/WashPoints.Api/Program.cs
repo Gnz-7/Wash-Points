@@ -173,6 +173,27 @@ var opcionesPago = builder.Configuration.GetSection("Pagos").Get<OpcionesPago>()
     ?? new OpcionesPago();
 builder.Services.AddSingleton(opcionesPago);
 
+// Retorno móvil del checkout (slice-24, D-24.9): exige el puente HTTPS y el
+// deep link. Un valor inválido no bloquea el arranque (la reserva cae al
+// retorno web), pero conviene verlo en los logs antes de confiar en el flujo.
+var puenteConfigurado = !string.IsNullOrWhiteSpace(opcionesPago.UrlRetornoPuente);
+var appConfigurada = !string.IsNullOrWhiteSpace(opcionesPago.UrlRetornoApp);
+var puenteValido =
+    Uri.TryCreate(opcionesPago.UrlRetornoPuente?.Trim(), UriKind.Absolute, out var puenteRetorno) &&
+    string.Equals(puenteRetorno.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+var appValida = opcionesPago.UrlRetornoApp?.TrimStart()
+    .StartsWith("washpoints://", StringComparison.OrdinalIgnoreCase) == true;
+
+if (puenteConfigurado != appConfigurada || (puenteConfigurado && !(puenteValido && appValida)))
+{
+    using var loggerFactory = LoggerFactory.Create(logging => logging.AddConsole());
+    loggerFactory.CreateLogger("WashPoints.Pagos").LogWarning(
+        "El retorno móvil del checkout está incompleto: {Puente} debe ser una URL HTTPS pública y {App} " +
+        "un deep link washpoints://. El checkout seguirá usando el retorno web.",
+        "Pagos:UrlRetornoPuente",
+        "Pagos:UrlRetornoApp");
+}
+
 // Ventana de llegada del cierre de agenda (sección "Agenda", slice-04 T-47).
 var opcionesAgenda = builder.Configuration.GetSection(OpcionesAgenda.Seccion).Get<OpcionesAgenda>()
     ?? new OpcionesAgenda();
@@ -870,6 +891,32 @@ app.MapPost("/api/turnos/{id:guid}/verificar-pago", async (
 })
 .WithName("VerificarPagoTurno")
 .RequireAuthorization()
+.WithOpenApi();
+
+// Retorno del checkout cuando el cliente paga desde la app Android
+// (slice-24, D-24.11). Mercado Pago no acepta `washpoints://` en `back_urls`,
+// así que vuelve a este puente HTTPS con `status` y `external_reference`; la
+// página sólo informa el estado y abre el deep link de la app. No lee ni
+// escribe la base ni llama a la pasarela: la confirmación sigue siendo del
+// webhook y de `verificar-pago` (RB-1). Por la URL sólo viaja el estado y el
+// id del turno; nunca tokens ni datos del pago.
+app.MapGet("/api/pagos/retorno", (
+    string? status,
+    string? external_reference,
+    string? turnoId,
+    OpcionesPago pagos,
+    HttpResponse respuesta) =>
+{
+    // Es una página de retorno de pago: no debe quedar en cachés intermedias.
+    respuesta.Headers["Cache-Control"] = "no-store";
+
+    var turno = GuidDelRetornoPago(turnoId) ?? GuidDelRetornoPago(external_reference);
+
+    return Results.Content(
+        PaginaRetornoPago(EstadoRetornoPago(status), turno, pagos.UrlRetornoApp),
+        "text/html; charset=utf-8");
+})
+.WithName("RetornoPago")
 .WithOpenApi();
 
 // Demanda espontánea (CU-07, slice-03 T-36): el local registra a un cliente que
@@ -2359,11 +2406,92 @@ static string OrigenDelPanel(
 static string PaginaRetornoOauth(string estado, string enlaceApp)
 {
     var exitoso = estado == "ok";
-    var titulo = exitoso ? "Cuenta vinculada" : "No se pudo vincular";
-    var mensaje = exitoso
-        ? "La cuenta de Mercado Pago quedó vinculada a tu lavadero."
-        : "No pudimos completar la vinculación. Volvé a la app e intentá de nuevo.";
-    var enlace = System.Net.WebUtility.HtmlEncode(enlaceApp);
+
+    return PaginaPuente(
+        exitoso ? "Cuenta vinculada" : "No se pudo vincular",
+        exitoso
+            ? "La cuenta de Mercado Pago quedó vinculada a tu lavadero."
+            : "No pudimos completar la vinculación. Volvé a la app e intentá de nuevo.",
+        enlaceApp);
+}
+
+/// <summary>
+/// Página del retorno del checkout móvil (slice-24, D-24.11). Traduce el
+/// estado publicado por Mercado Pago a un mensaje y abre el deep link
+/// <c>washpoints://pagos/retorno?estado=…&amp;turnoId=…</c>. El estado es sólo
+/// una pista de navegación: el turno lo confirma el webhook o
+/// <c>verificar-pago</c> (RB-1).
+/// </summary>
+static string PaginaRetornoPago(string estado, Guid? turno, string? urlRetornoApp)
+{
+    var (titulo, mensaje) = estado switch
+    {
+        "approved" => (
+            "Pago aprobado",
+            "Estamos confirmando tu turno. Abrí Wash Points para ver el comprobante."),
+        "pending" => (
+            "Pago pendiente",
+            "Mercado Pago todavía está procesando el pago. Abrí Wash Points para ver el estado."),
+        _ => (
+            "Pago no completado",
+            "No pudimos confirmar el pago. Abrí Wash Points para reintentar desde Mis turnos."),
+    };
+
+    string? enlace = null;
+
+    // Sin deep link configurado la página sigue siendo útil (app no instalada
+    // o sólo puente configurado): informa el estado y no inventa un enlace.
+    if (!string.IsNullOrWhiteSpace(urlRetornoApp) &&
+        urlRetornoApp.TrimStart().StartsWith("washpoints://", StringComparison.OrdinalIgnoreCase))
+    {
+        var consulta = new StringBuilder("?estado=").Append(Uri.EscapeDataString(estado));
+        if (turno is { } id)
+        {
+            consulta.Append("&turnoId=").Append(id);
+        }
+
+        enlace = $"{urlRetornoApp.Trim().TrimEnd('/')}{consulta}";
+    }
+
+    return PaginaPuente(titulo, mensaje, enlace);
+}
+
+/// <summary>
+/// HTML común de las páginas puente (slice-24). El enlace es opcional: sin él
+/// la página sólo informa el resultado. Todo lo interpolado se escapa y por la
+/// URL nunca viajan tokens ni credenciales.
+/// </summary>
+static string PaginaPuente(string titulo, string mensaje, string? enlaceApp)
+{
+    // El chequeo va inline para que el análisis de nulabilidad del compilador
+    // sepa que `HtmlEncode` recibe un valor no nulo.
+    var enlace = string.IsNullOrWhiteSpace(enlaceApp)
+        ? string.Empty
+        : System.Net.WebUtility.HtmlEncode(enlaceApp);
+    var conEnlace = enlace.Length > 0;
+
+    var accion = conEnlace
+        ? $"""
+            <a id="volver" href="{enlace}">Volver a Wash Points</a>
+            <small>Si la app no se abre, abrila desde el teléfono.</small>
+            """
+        : """
+            <small>Abrí Wash Points desde el teléfono para ver el estado.</small>
+            """;
+
+    var script = conEnlace
+        ? """
+            <script>
+              // Intento automático; si el navegador lo bloquea, queda el botón.
+              window.setTimeout(function () {
+                var volver = document.getElementById('volver');
+                if (volver) {
+                  window.location.href = volver.getAttribute('href');
+                }
+              }, 600);
+            </script>
+            """
+        : string.Empty;
 
     return $$"""
         <!DOCTYPE html>
@@ -2403,22 +2531,29 @@ static string PaginaRetornoOauth(string estado, string enlaceApp)
           <main>
             <h1>{{titulo}}</h1>
             <p>{{mensaje}}</p>
-            <a id="volver" href="{{enlace}}">Volver a Wash Points</a>
-            <small>Si la app no se abre, abrila desde el teléfono.</small>
+            {{accion}}
           </main>
-          <script>
-            // Intento automático; si el navegador lo bloquea, queda el botón.
-            window.setTimeout(function () {
-              var volver = document.getElementById('volver');
-              if (volver) {
-                window.location.href = volver.getAttribute('href');
-              }
-            }, 600);
-          </script>
+          {{script}}
         </body>
         </html>
         """;
 }
+
+/// <summary>
+/// Estado del pago que Mercado Pago publica en <c>back_urls</c>, traducido al
+/// vocabulario del deep link (slice-24, D-24.11). Cualquier valor desconocido
+/// se informa como fallo: la app nunca confirma por este parámetro (RB-1).
+/// </summary>
+static string EstadoRetornoPago(string? estado) => estado?.Trim().ToLowerInvariant() switch
+{
+    "approved" => "approved",
+    "pending" or "in_process" or "authorized" => "pending",
+    _ => "failure",
+};
+
+/// <summary>GUID del turno en el retorno de pago; un valor inválido se ignora.</summary>
+static Guid? GuidDelRetornoPago(string? valor) =>
+    Guid.TryParse(valor, out var id) ? id : null;
 
 /// <summary>
 /// Propiedad de un turno (slice-09, T-95): el cliente solo ve los suyos y el

@@ -52,6 +52,13 @@ services:
       # (<origen>/turnos/{id}/comprobante?origen=mp). Sin él, MP devuelve a la URL por defecto y el
       # cliente no puede reconciliar el pago al volver.
       Pagos__UrlWeb: ${PAGOS_URL_WEB:-}
+      # Retorno del checkout desde la app Android (slice-24, D-24.9). MP no
+      # acepta `washpoints://` en back_urls, así que el puente HTTPS público
+      # devuelve una página que abre `washpoints://pagos/retorno`. Las dos
+      # claves deben estar completas: con una vacía se conserva el retorno web
+      # de Pagos__UrlWeb y no se rompe ninguna reserva.
+      Pagos__UrlRetornoPuente: ${PAGOS_URL_RETORNO_PUENTE:-}
+      Pagos__UrlRetornoApp: ${PAGOS_URL_RETORNO_APP:-}
       # Outbox de tiempo real (slice-23, D-23.2): 1 s para que la agenda y el
       # diálogo de demanda espontánea reciban el evento apenas se commitea el
       # pago. Sin esta línea, Production hereda el default de 30 s

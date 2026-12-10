@@ -58,6 +58,73 @@ public sealed class ReservaServicioReglasTest
     }
 
     [Fact]
+    public async Task ConRetornoMovilLaPreferenciaUsaElPuenteConElTurno()
+    {
+        var contexto = new Contexto(pagos: new OpcionesPago
+        {
+            UrlWeb = "https://web.test/",
+            UrlRetornoPuente = "https://api.test/api/pagos/retorno",
+            UrlRetornoApp = "washpoints://pagos/retorno",
+        });
+
+        var turno = await contexto.Servicio.ReservarTurnoAsync(
+            Solicitud(10, 0), CancellationToken.None);
+
+        var preferencia = Assert.Single(contexto.Pasarela.PreferenciasCreadas);
+        Assert.Equal(
+            $"https://api.test/api/pagos/retorno?turnoId={turno.Id}",
+            preferencia.UrlRetorno);
+    }
+
+    [Fact]
+    public async Task ConSoloUnaClaveMovilLaPreferenciaConservaElRetornoWeb()
+    {
+        var contexto = new Contexto(pagos: new OpcionesPago
+        {
+            UrlWeb = "https://web.test/",
+            UrlRetornoPuente = "https://api.test/api/pagos/retorno",
+        });
+
+        var turno = await contexto.Servicio.ReservarTurnoAsync(
+            Solicitud(10, 0), CancellationToken.None);
+
+        var preferencia = Assert.Single(contexto.Pasarela.PreferenciasCreadas);
+        Assert.Equal(
+            $"https://web.test/turnos/{turno.Id}/comprobante?origen=mp",
+            preferencia.UrlRetorno);
+    }
+
+    [Fact]
+    public async Task ConDeepLinkAjenoLaPreferenciaConservaElRetornoWeb()
+    {
+        var contexto = new Contexto(pagos: new OpcionesPago
+        {
+            UrlWeb = "https://web.test/",
+            UrlRetornoPuente = "https://api.test/api/pagos/retorno",
+            UrlRetornoApp = "https://otra.app/retorno",
+        });
+
+        var turno = await contexto.Servicio.ReservarTurnoAsync(
+            Solicitud(10, 0), CancellationToken.None);
+
+        var preferencia = Assert.Single(contexto.Pasarela.PreferenciasCreadas);
+        Assert.Equal(
+            $"https://web.test/turnos/{turno.Id}/comprobante?origen=mp",
+            preferencia.UrlRetorno);
+    }
+
+    [Fact]
+    public async Task SinRetornoConfiguradoLaPreferenciaNoTraeUrl()
+    {
+        var contexto = new Contexto(pagos: new OpcionesPago());
+
+        await contexto.Servicio.ReservarTurnoAsync(Solicitud(10, 0), CancellationToken.None);
+
+        var preferencia = Assert.Single(contexto.Pasarela.PreferenciasCreadas);
+        Assert.Null(preferencia.UrlRetorno);
+    }
+
+    [Fact]
     public async Task ReservarConMenosDeLaAnticipacionMinimaSeRechaza()
     {
         var contexto = new Contexto();
@@ -182,7 +249,8 @@ public sealed class ReservaServicioReglasTest
             bool tipoExiste = true,
             bool puestoExiste = true,
             bool atiendeElTipo = true,
-            IReadOnlyList<FranjaAtencion>? franjas = null)
+            IReadOnlyList<FranjaAtencion>? franjas = null,
+            OpcionesPago? pagos = null)
         {
             var catalogo = new ConsultaCatalogoFake(tipoExiste, puestoExiste, atiendeElTipo);
             var horarios = new HorarioRepositorioFake(franjas ?? SabadoDeOchoAVeinte);
@@ -197,7 +265,7 @@ public sealed class ReservaServicioReglasTest
                 new OutboxFake(),
                 Pasarela,
                 new TokensLaxos(),
-                new OpcionesPago { UrlWeb = "https://web.test/" },
+                pagos ?? new OpcionesPago { UrlWeb = "https://web.test/" },
                 new RelojFijo(Ahora),
                 new ConversorHorarioPort(),
                 horarios,

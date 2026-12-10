@@ -47,6 +47,19 @@
                     android:host="mercadopago"
                     android:pathPrefix="/callback"/>
             </intent-filter>
+            <!-- Retorno del checkout de la seña (slice-24, D-24.12): la página
+                 puente de /api/pagos/retorno abre washpoints://pagos/retorno con
+                 el estado y el turno. Filtro aparte a propósito: un
+                 intent-filter con dos <data> combina sus atributos. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data
+                    android:scheme="washpoints"
+                    android:host="pagos"
+                    android:pathPrefix="/retorno"/>
+            </intent-filter>
             <!-- Desde Flutter 3.24 el motor también procesa los deep links y
                  los empujaría como ruta del Navigator (mostraría una pantalla
                  inválida y se comería el intent). El esquema lo maneja

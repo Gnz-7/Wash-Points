@@ -225,20 +225,62 @@ public sealed class ReservaServicio
     }
 
     /// <summary>
-    /// URL de retorno del checkout:
-    /// <c>{UrlWeb}/turnos/{id}/comprobante?origen=mp</c>. Sin
-    /// <see cref="OpcionesPago.UrlWeb"/> devuelve <c>null</c> y el adaptador usa
-    /// su URL por defecto. La query es sólo una pista de navegación: el pago se
-    /// confirma contra la pasarela, nunca por el retorno del navegador (RB-1).
+    /// URL de retorno del checkout. Con el puente móvil configurado
+    /// (<see cref="OpcionesPago.UrlRetornoPuente"/> + <see cref="OpcionesPago.UrlRetornoApp"/>)
+    /// es la URL pública del puente con el turno en la query; sin él, la web
+    /// vuelve a <c>{UrlWeb}/turnos/{id}/comprobante?origen=mp</c> como antes.
+    /// Sin ninguna de las dos devuelve <c>null</c> y el adaptador usa su URL por
+    /// defecto. La query es sólo una pista de navegación: el pago se confirma
+    /// contra la pasarela, nunca por el retorno del navegador (RB-1).
     /// </summary>
     private string? ConstruirUrlRetorno(Guid turnoId)
     {
+        if (UrlRetornoPuenteValida(out var puente))
+        {
+            var separador = puente.Contains('?') ? '&' : '?';
+
+            return $"{puente}{separador}turnoId={turnoId}";
+        }
+
         if (string.IsNullOrWhiteSpace(_opciones.UrlWeb))
         {
             return null;
         }
 
         return $"{_opciones.UrlWeb.TrimEnd('/')}/turnos/{turnoId}/comprobante?origen=mp";
+    }
+
+    /// <summary>
+    /// El retorno móvil exige las dos claves y un puente HTTPS (Mercado Pago
+    /// rechaza <c>back_urls</c> que no sean públicas). Un valor inválido se
+    /// ignora: se cae al retorno web en vez de romper la reserva. La validación
+    /// se repite al arrancar (Program.cs) para emitir un warning.
+    /// </summary>
+    private bool UrlRetornoPuenteValida(out string puente)
+    {
+        puente = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(_opciones.UrlRetornoPuente) ||
+            string.IsNullOrWhiteSpace(_opciones.UrlRetornoApp))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(_opciones.UrlRetornoPuente.Trim(), UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!_opciones.UrlRetornoApp.TrimStart()
+                .StartsWith("washpoints://", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        puente = _opciones.UrlRetornoPuente.Trim().TrimEnd('/');
+
+        return true;
     }
 
     /// <summary>

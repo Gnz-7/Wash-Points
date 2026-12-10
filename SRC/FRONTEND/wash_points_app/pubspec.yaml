@@ -53,9 +53,10 @@ dependencies:
   path_provider: ^2.1.6
   crypto: ^3.0.8
   screen_brightness: 2.1.12
-  # Deep link de retorno del OAuth de Mercado Pago (slice-24). Sólo
-  # `core/deep_link/fuente_deep_link.dart` conoce el paquete; el resto usa el
-  # puerto FuenteDeepLink, inyectable en tests.
+  # Deep links de retorno de Mercado Pago (slice-24): OAuth del lavadero y
+  # checkout de la seña. Sólo `core/deep_link/fuente_deep_link.dart` conoce el
+  # paquete; el resto usa el puerto FuenteDeepLink, inyectable en tests.
+  # Fijado en 7.0.0: desde 7.1.1 exige Dart >= 3.12 y el proyecto usa 3.11.5.
   app_links: 7.0.0
 
 dev_dependencies:

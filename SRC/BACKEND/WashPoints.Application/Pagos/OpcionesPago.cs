@@ -26,6 +26,29 @@ public sealed class OpcionesPago
     public string? UrlWeb { get; set; }
 
     /// <summary>
+    /// URL HTTPS pública del endpoint puente que Mercado Pago usa como
+    /// <c>back_urls</c> cuando el cliente paga desde la app Android
+    /// (slice-24, D-24.9), p. ej.
+    /// <c>https://wash-points.onrender.com/api/pagos/retorno</c>.
+    ///
+    /// Mercado Pago exige una URL pública para <c>back_urls</c>: no acepta el
+    /// esquema propio <c>washpoints://</c>. El puente devuelve una página que
+    /// abre <see cref="UrlRetornoApp"/>. Ambos valores deben estar presentes y
+    /// ser válidos para activar el flujo; si falta uno, la reserva conserva el
+    /// retorno web de <see cref="UrlWeb"/> (retrocompatible).
+    /// </summary>
+    public string? UrlRetornoPuente { get; set; }
+
+    /// <summary>
+    /// Deep link al que vuelve la app al terminar de pagar una reserva, p. ej.
+    /// <c>washpoints://pagos/retorno</c> (slice-24, D-24.9). Se usa únicamente
+    /// detrás de <see cref="UrlRetornoPuente"/>; nunca viaja a Mercado Pago.
+    /// Sólo transporta el estado del pago y el id del turno: la confirmación
+    /// sigue dependiendo del webhook y de <c>verificar-pago</c> (RB-1).
+    /// </summary>
+    public string? UrlRetornoApp { get; set; }
+
+    /// <summary>
     /// Segundos máximos que el worker espera una respuesta de la pasarela
     /// durante el respaldo. Acota la llamada de red para que un proveedor lento
     /// no retrase el ciclo de expiración local (T-21).

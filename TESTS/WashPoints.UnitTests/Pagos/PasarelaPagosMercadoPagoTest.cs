@@ -92,6 +92,33 @@ public sealed class PasarelaPagosMercadoPagoTest
     }
 
     [Fact]
+    public async Task CrearPreferenciaNoReescribeLaUrlDelPuenteMovil()
+    {
+        var handler = new HandlerFalso((_, _) => Json(
+            """{"id":"pref-1","init_point":"https://checkout.test/pref-1"}"""));
+        var pasarela = Crear(handler, urlWeb: "https://web.test");
+
+        // slice-24: el puente lo arma la reserva; la pasarela lo pasa sin tocar
+        // a los tres back_urls. washpoints:// nunca llega acá.
+        var puente = $"https://api.test/api/pagos/retorno?turnoId={TurnoId}";
+
+        await pasarela.CrearPreferenciaAsync(
+            new PreferenciaPago(TurnoId, 1500m, "Seña", TurnoId.ToString(), puente),
+            TokenDelLavadero,
+            CancellationToken.None);
+
+        var llamada = Assert.Single(handler.Llamadas);
+        using var documento = JsonDocument.Parse(llamada.Cuerpo);
+        var urls = documento.RootElement.GetProperty("back_urls");
+        Assert.Equal(puente, urls.GetProperty("success").GetString());
+        Assert.Equal(puente, urls.GetProperty("failure").GetString());
+        Assert.Equal(puente, urls.GetProperty("pending").GetString());
+        Assert.Equal(
+            "approved",
+            documento.RootElement.GetProperty("auto_return").GetString());
+    }
+
+    [Fact]
     public async Task CrearPreferenciaArmaElRetornoConUrlWebSiLaPreferenciaNoLoTraelo()
     {
         var handler = new HandlerFalso((_, _) => Json(
