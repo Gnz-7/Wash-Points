@@ -3,12 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wash_points_app/app/app.dart';
 import 'package:wash_points_app/app/pantalla_inicio.dart';
+import 'package:wash_points_app/core/deep_link/fuente_deep_link.dart';
 import 'package:wash_points_app/core/sesion/sesion.dart';
 import 'package:wash_points_app/core/sesion/sesion_provider.dart';
 import 'package:wash_points_app/features/misturnos/domain/turno_cliente.dart';
 import 'package:wash_points_app/features/misturnos/presentation/mis_turnos_notifier.dart';
 
 import '../soporte/almacen_sesion_falso.dart';
+import '../soporte/fuente_deep_link_falsa.dart';
 import '../soporte/repositorio_mis_turnos_falso.dart';
 
 /// T-148: «Mis turnos» vive en el espacio de navegación del cliente y es
@@ -39,6 +41,8 @@ void main() {
       overrides: <Override>[
         duracionPantallaInicioProvider.overrideWithValue(Duration.zero),
         almacenSesionProvider.overrideWithValue(AlmacenSesionFalso()),
+        // slice-24: el listener de deep links usa el doble, nunca el plugin.
+        fuenteDeepLinkProvider.overrideWithValue(FuenteDeepLinkFalsa()),
         repositorioMisTurnosProvider.overrideWithValue(
           RepositorioMisTurnosFalso(turnos: <TurnoCliente>[turno]),
         ),

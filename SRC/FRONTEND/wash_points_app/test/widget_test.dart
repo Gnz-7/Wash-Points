@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wash_points_app/app/app.dart';
 import 'package:wash_points_app/app/pantalla_inicio.dart';
+import 'package:wash_points_app/core/deep_link/fuente_deep_link.dart';
+
+import 'soporte/fuente_deep_link_falsa.dart';
 
 /// Humo del target web (slice-20): `flutter build web` exige que la app
 /// monte sin plugins nativos de escritorio/móvil que fallen en browser.
@@ -14,6 +17,9 @@ void main() {
       ProviderScope(
         overrides: <Override>[
           duracionPantallaInicioProvider.overrideWithValue(Duration.zero),
+          // Sin el plugin nativo no hay deep links: el doble evita que el
+          // listener de slice-24 toque canales de plataforma en el host.
+          fuenteDeepLinkProvider.overrideWithValue(FuenteDeepLinkFalsa()),
         ],
         child: const WashPointsApp(),
       ),

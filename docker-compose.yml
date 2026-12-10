@@ -36,6 +36,12 @@ services:
       MercadoPago__ClientSecret: ${MERCADOPAGO_CLIENT_SECRET:-}
       MercadoPago__RedirectUri: ${MERCADOPAGO_REDIRECT_URI:-http://localhost:8081/api/mercadopago/oauth/callback}
       MercadoPago__ClaveTokens: ${MERCADOPAGO_CLAVE_TOKENS:-}
+      # Deep link de vuelta a la app Android (slice-24, D-24.1). Vacío conserva
+      # el 302 al panel (`/admin?mp=ok|error`); con valor, el callback responde
+      # una página puente que abre `washpoints://mercadopago/callback?mp=...`.
+      # NO reemplaza a MercadoPago__RedirectUri, que sigue siendo el callback
+      # HTTPS registrado en Mercado Pago.
+      MercadoPago__UrlRetornoApp: ${MERCADOPAGO_URL_RETORNO_APP:-}
       # Webhook (sección Pagos, D-20.5): el secreto firma el x-signature y la
       # URL es la que MP tiene registrada en la app (pública, nunca localhost).
       # El default del secreto es el de desarrollo para no romper el flujo local

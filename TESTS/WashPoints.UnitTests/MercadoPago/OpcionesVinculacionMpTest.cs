@@ -73,4 +73,21 @@ public sealed class OpcionesVinculacionMpTest
             ["MercadoPago:RedirectUri"],
             opciones.CredencialesFaltantes());
     }
+
+    [Fact]
+    public void ElDeepLinkDeRetornoNoEsRequisito()
+    {
+        // slice-24: UrlRetornoApp es opcional; vacío conserva el 302 al panel.
+        var opciones = new OpcionesVinculacionMp
+        {
+            ClientId = "client-id",
+            ClientSecret = "client-secret",
+            RedirectUri = "http://localhost:8081/api/mercadopago/oauth/callback",
+            ClaveTokens = ClaveTokensValida,
+            UrlRetornoApp = null,
+        };
+
+        Assert.Empty(opciones.CredencialesFaltantes());
+        Assert.Empty(opciones.CredencialesDeCobroFaltantes());
+    }
 }

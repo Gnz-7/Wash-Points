@@ -56,7 +56,7 @@ public sealed class WorkerTest : IClassFixture<ContenedorPostgres>, IDisposable
             new TokensLaxos(),
             new WebhookPagoServicio(
                 pasarela, new TokensLaxos(), new OcupacionRepositorio(contexto), contexto, CrearEmisor(contexto),
-                CrearOutbox(contexto)),
+                CrearOutbox(contexto), new RelojFijo(Ahora)),
             new OpcionesPago(),
             new RelojFijo(Ahora),
             CrearOutbox(contexto),

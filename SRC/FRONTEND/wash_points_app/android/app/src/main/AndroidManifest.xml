@@ -33,6 +33,27 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Retorno del OAuth de Mercado Pago (slice-24, D-24.3): la página
+                 puente del callback abre washpoints://mercadopago/callback?mp=ok|error
+                 y la app vuelve a la agenda y refresca el perfil del lavadero.
+                 El host distingue el esquema de otras apps; launchMode singleTop
+                 entrega el link por onNewIntent sin recrear la Activity. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data
+                    android:scheme="washpoints"
+                    android:host="mercadopago"
+                    android:pathPrefix="/callback"/>
+            </intent-filter>
+            <!-- Desde Flutter 3.24 el motor también procesa los deep links y
+                 los empujaría como ruta del Navigator (mostraría una pantalla
+                 inválida y se comería el intent). El esquema lo maneja
+                 `app_links` (slice-24), así que se desactiva el default. -->
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false" />
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

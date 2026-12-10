@@ -4,20 +4,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wash_points_app/app/app.dart';
 import 'package:wash_points_app/app/pantalla_inicio.dart';
 import 'package:wash_points_app/app/router.dart';
+import 'package:wash_points_app/core/deep_link/fuente_deep_link.dart';
 import 'package:wash_points_app/core/sesion/sesion.dart';
 import 'package:wash_points_app/core/sesion/sesion_provider.dart';
 import 'package:wash_points_app/features/panel/presentation/agenda/agenda_notifier.dart';
 import 'package:wash_points_app/features/panel/presentation/catalogo/catalogo_notifier.dart';
 import 'package:wash_points_app/features/panel/presentation/metricas/metricas_notifier.dart';
 import 'package:wash_points_app/features/panel/presentation/horarios/horarios_notifier.dart';
+import 'package:wash_points_app/features/panel/presentation/perfil_notifier.dart';
 import 'package:wash_points_app/features/panel/presentation/puestos/puestos_notifier.dart';
 
 import '../../soporte/almacen_sesion_falso.dart';
+import '../../soporte/fuente_deep_link_falsa.dart';
 import '../../soporte/repositorio_agenda_falso.dart';
 import 'package:wash_points_app/features/panel/presentation/validar/validar_notifier.dart';
 import '../../soporte/almacen_offline_memoria.dart';
 import '../../soporte/repositorio_catalogo_falso.dart';
 import '../../soporte/repositorio_metricas_falso.dart';
+import '../../soporte/repositorio_perfil_falso.dart';
 import '../../soporte/repositorio_validacion_falso.dart';
 import '../../soporte/repositorio_horarios_falso.dart';
 import '../../soporte/repositorio_puestos_falso.dart';
@@ -50,13 +54,23 @@ void main() {
 
   Future<(ProviderContainer, AlmacenSesionFalso)> arrancar(
     WidgetTester tester,
-    Sesion? sesion,
-  ) async {
+    Sesion? sesion, {
+    FuenteDeepLinkFalsa? fuente,
+    RepositorioPerfilFalso? perfil,
+  }) async {
     final almacen = AlmacenSesionFalso();
     final contenedor = ProviderContainer(
       overrides: [
         duracionPantallaInicioProvider.overrideWithValue(Duration.zero),
         almacenSesionProvider.overrideWithValue(almacen),
+        // El listener de deep links (slice-24) no puede depender del plugin
+        // nativo en tests: el doble permite emitir los enlaces a mano.
+        fuenteDeepLinkProvider.overrideWithValue(
+          fuente ?? FuenteDeepLinkFalsa(),
+        ),
+        repositorioPerfilProvider.overrideWithValue(
+          perfil ?? RepositorioPerfilFalso(),
+        ),
         // El panel construye los notifiers al abrir cada pestaña: sin estos
         // reemplazos el test saldría a la red.
         repositorioAgendaProvider.overrideWithValue(RepositorioAgendaFalso()),
@@ -228,5 +242,95 @@ void main() {
     expect(find.byKey(const ValueKey('pantalla_login')), findsOneWidget);
     expect(contenedor.read(sesionProvider), isNull);
     expect(almacen.guardada, isNull);
+  });
+
+  testWidgets(
+    'el deep link de Mercado Pago vuelve a la agenda y refresca el perfil',
+    (tester) async {
+      final fuente = FuenteDeepLinkFalsa();
+      addTearDown(fuente.cerrar);
+      final perfil = RepositorioPerfilFalso();
+      await arrancar(
+        tester,
+        sesionAdministrador(),
+        fuente: fuente,
+        perfil: perfil,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('pestana_puestos')));
+      await tester.pumpAndSettle();
+      final obtenidosAntes = perfil.obtenidos;
+
+      fuente.emitir('washpoints://mercadopago/callback?mp=ok');
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('pantalla_agenda')), findsOneWidget);
+      expect(perfil.obtenidos, greaterThan(obtenidosAntes));
+      expect(find.text('Cuenta de Mercado Pago vinculada.'), findsOneWidget);
+    },
+  );
+
+  testWidgets('el deep link con mp=error avisa sin perder la agenda', (
+    tester,
+  ) async {
+    final fuente = FuenteDeepLinkFalsa();
+    addTearDown(fuente.cerrar);
+    final perfil = RepositorioPerfilFalso();
+    await arrancar(
+      tester,
+      sesionAdministrador(),
+      fuente: fuente,
+      perfil: perfil,
+    );
+
+    final obtenidosAntes = perfil.obtenidos;
+    fuente.emitir('washpoints://mercadopago/callback?mp=error');
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('pantalla_agenda')), findsOneWidget);
+    expect(perfil.obtenidos, greaterThan(obtenidosAntes));
+    expect(
+      find.text('No se pudo vincular Mercado Pago. Intentá de nuevo.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('un deep link ajeno no navega ni refresca el perfil', (
+    tester,
+  ) async {
+    final fuente = FuenteDeepLinkFalsa();
+    addTearDown(fuente.cerrar);
+    final perfil = RepositorioPerfilFalso();
+    await arrancar(
+      tester,
+      sesionAdministrador(),
+      fuente: fuente,
+      perfil: perfil,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('pestana_puestos')));
+    await tester.pumpAndSettle();
+    final obtenidosAntes = perfil.obtenidos;
+
+    fuente.emitir('washpoints://mercadopago/otra?mp=ok');
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('pantalla_puestos')), findsOneWidget);
+    expect(perfil.obtenidos, obtenidosAntes);
+  });
+
+  testWidgets('un cliente ignora el deep link de Mercado Pago', (tester) async {
+    final fuente = FuenteDeepLinkFalsa();
+    addTearDown(fuente.cerrar);
+    final perfil = RepositorioPerfilFalso();
+    await arrancar(tester, sesionCliente(), fuente: fuente, perfil: perfil);
+
+    final obtenidosAntes = perfil.obtenidos;
+    fuente.emitir('washpoints://mercadopago/callback?mp=ok');
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('pantalla_busqueda')), findsOneWidget);
+    expect(perfil.obtenidos, obtenidosAntes);
+    expect(find.text('Cuenta de Mercado Pago vinculada.'), findsNothing);
   });
 }

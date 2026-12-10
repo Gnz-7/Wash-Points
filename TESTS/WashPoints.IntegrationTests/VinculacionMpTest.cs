@@ -22,8 +22,10 @@ namespace WashPoints.IntegrationTests;
 ///   403 ajeno, 404 inexistente, 503 sin credenciales.
 /// - El callback intercambia <c>code</c>→tokens con un handler falso (nunca
 ///   red real), los persiste cifrados, marca <c>mp_vinculado</c> y redirige
-///   302 a <c>?mp=ok</c>; ante cualquier fallo redirige a <c>?mp=error</code>
+///   302 a <c>?mp=ok</c>; ante cualquier fallo redirige a <c>?mp=error</c>
 ///   sin tocar el lavadero. Los tokens nunca aparecen en respuestas.
+/// - slice-24: con <c>MercadoPago:UrlRetornoApp</c> el callback responde una
+///   página HTML puente con el deep link de la app, sin tokens en el HTML.
 /// - Re-vincular reemplaza los tokens.
 /// </summary>
 [Trait("Categoría", "Integración")]
@@ -64,7 +66,8 @@ public sealed class VinculacionMpTest : IClassFixture<ContenedorPostgres>, IDisp
         string cadenaConexion,
         bool conCredenciales = true,
         HttpStatusCode estadoTokens = HttpStatusCode.OK,
-        string cuerpoTokens = "{\"access_token\":\"AT-nuevo\",\"refresh_token\":\"RT-nuevo\",\"user_id\":123456789}")
+        string cuerpoTokens = "{\"access_token\":\"AT-nuevo\",\"refresh_token\":\"RT-nuevo\",\"user_id\":123456789}",
+        string? urlRetornoApp = null)
     {
         var handler = new HandlerOauthFalso(estadoTokens, cuerpoTokens);
         var api = new CustomWebApplicationFactory(cadenaConexion, builder =>
@@ -77,6 +80,11 @@ public sealed class VinculacionMpTest : IClassFixture<ContenedorPostgres>, IDisp
                     "MercadoPago:RedirectUri",
                     "http://localhost:8081/api/mercadopago/oauth/callback");
                 builder.UseSetting("MercadoPago:ClaveTokens", ClaveTokens);
+            }
+
+            if (urlRetornoApp is not null)
+            {
+                builder.UseSetting("MercadoPago:UrlRetornoApp", urlRetornoApp);
             }
 
             builder.ConfigureTestServices(servicios =>
@@ -205,6 +213,56 @@ public sealed class VinculacionMpTest : IClassFixture<ContenedorPostgres>, IDisp
         var cifrador = new CifradorTokensMp(ClaveTokens);
         Assert.Equal("AT-nuevo", cifrador.Descifrar(lavadero.MpAccessToken!));
         Assert.Equal("RT-nuevo", cifrador.Descifrar(lavadero.MpRefreshToken!));
+    }
+
+    [Fact]
+    public async Task ConUrlRetornoAppElCallbackDevuelveLaPaginaPuente()
+    {
+        var lavaderoId = await SembrarLavaderoAsync("Lavadero Central");
+        var (api, _) = CrearApi(
+            _baseDeDatos.CadenaConexion,
+            urlRetornoApp: "washpoints://mercadopago/callback");
+        using var admin = api.CrearClienteAdmin(lavaderoId);
+        var respuestaConectar = await admin.GetAsync(
+            $"/api/lavaderos/{lavaderoId}/mercadopago/conectar");
+        var url = (await respuestaConectar.Content.ReadFromJsonAsync<Dictionary<string, string>>())!["url"];
+
+        using var anonimo = ClienteAnonimo(api);
+        var respuesta = await anonimo.GetAsync(
+            $"/api/mercadopago/oauth/callback?code=codigo-mp&state={ExtraerState(url)}");
+
+        Assert.Equal(HttpStatusCode.OK, respuesta.StatusCode);
+        Assert.Equal("text/html", respuesta.Content.Headers.ContentType!.MediaType);
+        var html = await respuesta.Content.ReadAsStringAsync();
+        Assert.Contains("washpoints://mercadopago/callback?mp=ok", html);
+        Assert.Contains("Volver a Wash Points", html);
+        // CA-S24.4: ni el code ni los tokens viajan en la página.
+        Assert.DoesNotContain("codigo-mp", html);
+        Assert.DoesNotContain("AT-nuevo", html);
+        Assert.DoesNotContain("RT-nuevo", html);
+
+        await using var contexto = CrearContexto();
+        var lavadero = await contexto.Lavaderos.SingleAsync(l => l.Id == lavaderoId);
+        Assert.True(lavadero.MpVinculado);
+    }
+
+    [Fact]
+    public async Task ConUrlRetornoAppUnStateInvalidoDevuelvePaginaDeError()
+    {
+        var (api, handler) = CrearApi(
+            _baseDeDatos.CadenaConexion,
+            urlRetornoApp: "washpoints://mercadopago/callback");
+
+        using var anonimo = ClienteAnonimo(api);
+        var respuesta = await anonimo.GetAsync(
+            "/api/mercadopago/oauth/callback?code=codigo-mp&state=estado-falsificado");
+
+        Assert.Equal(HttpStatusCode.OK, respuesta.StatusCode);
+        Assert.Equal("text/html", respuesta.Content.Headers.ContentType!.MediaType);
+        var html = await respuesta.Content.ReadAsStringAsync();
+        Assert.Contains("washpoints://mercadopago/callback?mp=error", html);
+        Assert.Contains("No se pudo vincular", html);
+        Assert.Empty(handler.Peticiones);
     }
 
     [Fact]

@@ -1602,15 +1602,18 @@ app.MapGet("/api/lavaderos/{id:guid}/mercadopago/conectar", async Task<IResult> 
 .WithOpenApi();
 
 // Callback del OAuth: MP redirige acá sin sesión. Valida el state firmado,
-// intercambia el code por tokens (que se cifran y persisten) y redirige al
-// panel. Cualquier fallo es una redirección de error, sin detalles.
+// intercambia el code por tokens (que se cifran y persisten) y devuelve al
+// usuario. Con `MercadoPago:UrlRetornoApp` configurado responde una página
+// puente que abre el deep link de la app (slice-24, D-24.2); sin él conserva
+// el 302 al panel (slice-20). Cualquier fallo es un retorno de error, sin
+// detalles y sin tokens en la URL (CA-S20.12).
 app.MapGet("/api/mercadopago/oauth/callback", async Task<IResult> (
     string? code,
     string? state,
     VinculacionMpServicio vinculacion,
     CancellationToken ct) =>
 {
-    string destino;
+    string estado;
     try
     {
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(state))
@@ -1619,17 +1622,29 @@ app.MapGet("/api/mercadopago/oauth/callback", async Task<IResult> (
         }
 
         await vinculacion.VincularConCodeAsync(state, code, ct);
-        destino = $"{OrigenDelPanel(opcionesVinculacionMp, opcionesMercadoPago)}/admin?mp=ok";
+        estado = "ok";
     }
     catch (Exception ex) when (ex is EstadoOauthInvalidoException
         or IntercambioOauthFallidoException
         or MercadoPagoNoConfiguradoException
         or LavaderoDeVinculacionInexistenteException)
     {
-        destino = $"{OrigenDelPanel(opcionesVinculacionMp, opcionesMercadoPago)}/admin?mp=error";
+        estado = "error";
     }
 
-    return Results.Redirect(destino);
+    if (!string.IsNullOrWhiteSpace(opcionesVinculacionMp.UrlRetornoApp))
+    {
+        // El intercambio de tokens ocurrió igual: la página sólo informa el
+        // resultado y devuelve el control a la app (D-24.1).
+        var enlaceApp =
+            $"{opcionesVinculacionMp.UrlRetornoApp.TrimEnd('/')}?mp={estado}";
+        return Results.Content(
+            PaginaRetornoOauth(estado, enlaceApp),
+            "text/html; charset=utf-8");
+    }
+
+    return Results.Redirect(
+        $"{OrigenDelPanel(opcionesVinculacionMp, opcionesMercadoPago)}/admin?mp={estado}");
 })
 .WithName("CallbackOauthMercadoPago")
 .WithOpenApi();
@@ -2332,6 +2347,77 @@ static string OrigenDelPanel(
     }
 
     return new Uri(opciones.UrlRetorno).GetLeftPart(UriPartial.Authority);
+}
+
+/// <summary>
+/// Página puente del retorno OAuth (slice-24, D-24.2). El navegador del
+/// teléfono no lanza un esquema propio sin un gesto del usuario, así que se
+/// muestra el resultado y un botón que abre el deep link de la app. Por la
+/// página sólo viaja el estado (<c>ok</c>/<c>error</c>): ni el <c>code</c> ni
+/// los tokens (CA-S20.12, CA-S24.5).
+/// </summary>
+static string PaginaRetornoOauth(string estado, string enlaceApp)
+{
+    var exitoso = estado == "ok";
+    var titulo = exitoso ? "Cuenta vinculada" : "No se pudo vincular";
+    var mensaje = exitoso
+        ? "La cuenta de Mercado Pago quedó vinculada a tu lavadero."
+        : "No pudimos completar la vinculación. Volvé a la app e intentá de nuevo.";
+    var enlace = System.Net.WebUtility.HtmlEncode(enlaceApp);
+
+    return $$"""
+        <!DOCTYPE html>
+        <html lang="es">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1" />
+          <title>{{titulo}} · Wash Points</title>
+          <style>
+            :root { color-scheme: light dark; }
+            body {
+              margin: 0;
+              min-height: 100vh;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              background: #0b0b0b;
+              color: #f5f5f5;
+              font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+            }
+            main { max-width: 26rem; padding: 2rem 1.5rem; text-align: center; }
+            h1 { margin: 0 0 0.75rem; font-size: 1.4rem; }
+            p { margin: 0 0 1.5rem; line-height: 1.5; color: #cfcfcf; }
+            a {
+              display: inline-block;
+              padding: 0.85rem 1.4rem;
+              border-radius: 0.6rem;
+              background: #1db954;
+              color: #04110a;
+              font-weight: 600;
+              text-decoration: none;
+            }
+            small { display: block; margin-top: 1.25rem; color: #8a8a8a; }
+          </style>
+        </head>
+        <body>
+          <main>
+            <h1>{{titulo}}</h1>
+            <p>{{mensaje}}</p>
+            <a id="volver" href="{{enlace}}">Volver a Wash Points</a>
+            <small>Si la app no se abre, abrila desde el teléfono.</small>
+          </main>
+          <script>
+            // Intento automático; si el navegador lo bloquea, queda el botón.
+            window.setTimeout(function () {
+              var volver = document.getElementById('volver');
+              if (volver) {
+                window.location.href = volver.getAttribute('href');
+              }
+            }, 600);
+          </script>
+        </body>
+        </html>
+        """;
 }
 
 /// <summary>

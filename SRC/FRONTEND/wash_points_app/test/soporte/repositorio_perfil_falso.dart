@@ -33,9 +33,13 @@ class RepositorioPerfilFalso implements RepositorioPerfil {
 
   int cobrosPedidos = 0;
   int vinculacionesPedidas = 0;
+  int obtenidos = 0;
 
   @override
-  Future<PerfilLavadero> obtener(String lavaderoId) async => perfil;
+  Future<PerfilLavadero> obtener(String lavaderoId) async {
+    obtenidos++;
+    return perfil;
+  }
 
   @override
   Future<PerfilLavadero> pagarSuscripcion(String lavaderoId) async {
